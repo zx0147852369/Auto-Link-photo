@@ -793,11 +793,12 @@ def _api_row_db(f):
         '<div class="apinote">%s</div>'
         '<code class="apival">%s</code>'
         '<div class="apiwhere">พบใน %s</div>'
+        '<div class="apifix">วิธีแก้ · %s</div>'
         '</div>'
         '<button class="sm apicopy" data-copy="%s">%s</button>'
         '</div>'
         % (cls, cls, esc(lab), esc(f.get("dbtype")), esc(note), esc(f.get("display")),
-           esc(where), esc(copytxt), "คัดลอกตำแหน่ง" if secret else "คัดลอกที่อยู่"))
+           esc(where), esc(_fix_for(f)), esc(copytxt), "คัดลอกตำแหน่ง" if secret else "คัดลอกที่อยู่"))
 
 
 def _api_row_door(f):
@@ -808,11 +809,12 @@ def _api_row_door(f):
         '<div class="apimain">'
         '<code class="apival ep" title="%s">%s</code>'
         '<div class="apiwhere">พบอ้างถึงใน %s</div>'
+        '<div class="apifix">วิธีแก้ · %s</div>'
         '</div>'
         '<button class="sm apicopy" data-copy="%s">คัดลอกที่อยู่</button>'
         '</div>'
         % (esc(f.get("door")), esc(f.get("value")), esc(_bare(f.get("value"), 160)),
-           esc(where), esc(f.get("value"))))
+           esc(where), esc(_fix_for(f)), esc(f.get("value"))))
 
 
 def _api_row_secret(f):
@@ -827,11 +829,12 @@ def _api_row_secret(f):
         '<div class="apinote">%s · ปิดบังค่าไว้เพื่อความปลอดภัย</div>'
         '<code class="apival">%s</code>'
         '<div class="apiwhere">พบใน %s</div>'
+        '<div class="apifix">วิธีแก้ · %s</div>'
         '</div>'
         '<button class="sm apicopy" data-copy="%s">คัดลอกตำแหน่ง</button>'
         '</div>'
         % (cls, cls, esc(lab), esc(f.get("name")), esc(f.get("note")),
-           esc(f.get("masked")), esc(where), esc(copytxt)))
+           esc(f.get("masked")), esc(where), esc(_fix_for(f)), esc(copytxt)))
 
 
 def _api_row_endpoint(f):
@@ -851,6 +854,89 @@ def _api_row_endpoint(f):
         % (cls, tag, meths, esc(val), esc(_bare(val, 160)), badge, esc(val)))
 
 
+_DB_FIX = {
+    "conn": "เปลี่ยนรหัสผ่านฐานข้อมูล และเชื่อมต่อผ่านฝั่งเซิร์ฟเวอร์เท่านั้น ไม่ฝังในโค้ดหน้าเว็บ",
+    "host": "จำกัดการเข้าถึงฐานข้อมูลด้วยไฟร์วอลล์/allowlist ปิดไม่ให้เข้าถึงจากอินเทอร์เน็ตตรง ๆ",
+    "cfg": "บล็อกไม่ให้เข้าถึงไฟล์ตั้งค่านี้จากเว็บ และหมุนความลับทั้งหมดที่อยู่ในไฟล์",
+    "file": "ย้ายไฟล์ดัมป์/ฐานข้อมูลออกจากที่ที่เข้าถึงได้จากเว็บ",
+    "sql": "ไม่ประกอบ SQL ที่ฝั่งหน้าเว็บ ใช้ parameterized query ฝั่งเซิร์ฟเวอร์แทน"}
+
+
+def _fix_for(f):
+    """คำแนะนำวิธีแก้สั้น ๆ ของรายการหนึ่ง (เน้นการตั้งรับ ไม่ใช่การเอาค่ารหัสมา)"""
+    kind = f.get("kind")
+    if kind == "db":
+        return _DB_FIX.get(f.get("dbkind"), "")
+    if f.get("door"):
+        return "ตรวจว่าหน้านี้จำกัดสิทธิ์เข้าถึง ใส่การยืนยันตัวตน/MFA และไม่เปิดให้คนทั่วไปเห็น"
+    if kind == "secret":
+        sev = f.get("severity")
+        if sev == "info":
+            return "ปกติเปิดเผยได้ แต่ควรจำกัดโดเมน/สิทธิ์ของคีย์ไม่ให้ถูกนำไปใช้ที่อื่น"
+        if sev == "med":
+            return "ตรวจว่าควรเป็นความลับหรือไม่ ถ้าใช่ให้หมุนค่าใหม่และย้ายไปฝั่งเซิร์ฟเวอร์"
+        return "เพิกถอน/หมุนคีย์นี้ทันที แล้วย้ายไปเก็บฝั่งเซิร์ฟเวอร์ ไม่ใส่ในโค้ดหน้าเว็บ"
+    return ""
+
+
+def _risk_banner(secrets, dbs, doors):
+    """ประเมินความเสี่ยงโดยรวมจากสิ่งที่พบ แสดงคำตัดสินไว้บนสุด"""
+    high = sum(1 for f in secrets if f.get("severity") == "high") + \
+        sum(1 for f in dbs if f.get("severity") == "high")
+    med = sum(1 for f in secrets if f.get("severity") == "med") + \
+        sum(1 for f in dbs if f.get("severity") == "med") + len(doors)
+    if high:
+        return ('<div class="apibanner risk-high"><b>ความเสี่ยงสูง · พบ %s จุดที่ควรแก้โดยด่วน</b>'
+                '<span>มีคีย์หรือข้อมูลเชื่อมต่อที่ไม่ควรเปิดเผยอยู่ในโค้ดหน้าเว็บ ใครก็เปิดดูได้ '
+                'ควรเพิกถอนและหมุนค่าใหม่ทันที</span></div>' % count_text(high))
+    if med:
+        return ('<div class="apibanner risk-med"><b>ความเสี่ยงปานกลาง · พบ %s จุดที่ควรตรวจสอบ</b>'
+                '<span>มีจุดที่ควรยืนยันว่าจำกัดสิทธิ์หรือปิดการเข้าถึงไว้เรียบร้อยแล้ว</span></div>'
+                % count_text(med))
+    return ('<div class="apibanner risk-low"><b>ไม่พบจุดเสี่ยงเร่งด่วน</b>'
+            '<span>ตรวจแล้วไม่พบคีย์หรือข้อมูลเชื่อมต่อที่ไม่ควรเปิดเผยในหน้านี้</span></div>')
+
+
+_SEV_TAG = {"high": "[สูง]", "med": "[กลาง]", "info": "[ข้อมูล]"}
+
+
+def _report_text(res, secrets, dbs, doors, ends):
+    """รายงานสรุปแบบข้อความ เอาไปส่งทีมแก้ได้ — ค่ารหัส/คีย์ยังปิดบังไว้ ไม่มีค่าจริง"""
+    st = res.get("stats") or {}
+    out = ["รายงานการตรวจการรั่วไหลในโค้ดหน้าเว็บ (ค่ารหัส/คีย์ถูกปิดบัง)",
+           "หน้า: %s" % (res.get("page_url") or ""),
+           "สรุป: เส้น API %s · ฐานข้อมูล/SQL %s · ประตูหลังบ้าน %s · คีย์ %s" % (
+               count_text(st.get("endpoints")), count_text(st.get("databases")),
+               count_text(st.get("doors")), count_text(st.get("secrets")))]
+    if secrets:
+        out += ["", "== คีย์และความลับ =="]
+        for f in secrets:
+            out.append("%s %s — %s — พบใน %s" % (_SEV_TAG.get(f.get("severity"), "[-]"),
+                       f.get("name"), f.get("masked"), _bare(f.get("source"), 120)))
+            fx = _fix_for(f)
+            if fx:
+                out.append("   วิธีแก้: " + fx)
+    if dbs:
+        out += ["", "== ฐานข้อมูล / SQL =="]
+        for f in dbs:
+            out.append("%s %s — %s — พบใน %s" % (_SEV_TAG.get(f.get("severity"), "[-]"),
+                       f.get("dbtype"), f.get("display"), _bare(f.get("source"), 120)))
+            fx = _fix_for(f)
+            if fx:
+                out.append("   วิธีแก้: " + fx)
+    if doors:
+        out += ["", "== ประตูหลังบ้าน / หน้าเข้าระบบ =="]
+        for f in doors:
+            out.append("[กลาง] %s — %s" % (f.get("door"), f.get("value")))
+    if ends:
+        out += ["", "== เส้น API ที่เรียกใช้ (%s) ==" % count_text(len(ends))]
+        for f in ends:
+            m = "/".join(f.get("methods") or []) or "-"
+            cnt = (" ×%s" % count_text(f.get("count"))) if (f.get("count") or 1) > 1 else ""
+            out.append("- [%s] %s%s" % (m, f.get("value"), cnt))
+    return "\n".join(out)
+
+
 def api_panel(res):
     """ประกอบพาเนลผลลัพธ์ทั้งหมดของโหมดค้นเส้น API ที่เซิร์ฟเวอร์ หน้าเว็บแค่วางลงไป"""
     res = res or {}
@@ -868,12 +954,10 @@ def api_panel(res):
                 '</div></div>')
 
     parts = ['<div class="apir">']
-
-    if risky:
-        parts.append(
-            '<div class="apibanner"><b>พบคีย์ที่ไม่ควรอยู่ในโค้ดฝั่งหน้าเว็บ %s รายการ</b>'
-            '<span>ใครก็เปิดดูได้ ควรเพิกถอนและออกคีย์ใหม่ แล้วย้ายไปเก็บฝั่งเซิร์ฟเวอร์</span></div>'
-            % count_text(risky))
+    parts.append(_risk_banner(secrets, dbs, doors))
+    parts.append('<div class="apitools"><button class="sm apicopy" data-copy="%s">'
+                 'คัดลอกรายงานสรุป</button></div>'
+                 % esc(_report_text(res, secrets, dbs, doors, ends)))
 
     cells = [("เส้น API", st.get("endpoints"), False),
              ("ฐานข้อมูล / SQL", st.get("databases"), bool(st.get("db_risky"))),
