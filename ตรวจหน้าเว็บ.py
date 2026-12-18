@@ -225,7 +225,7 @@ def talk_strings(path):
 
 
 for name in ("app.py", "helper.py", "render.py", "videoscan.py",
-             "scraper.py", "panel.py"):
+             "scraper.py", "imagelinks.py", "panel.py"):
     p = os.path.join(HERE, name)
     if not os.path.isfile(p):
         continue
@@ -267,7 +267,7 @@ def talk_strings(path):
 
 
 for name in ("app.py", "helper.py", "render.py", "videoscan.py",
-             "scraper.py", "panel.py"):
+             "scraper.py", "imagelinks.py", "panel.py"):
     p = os.path.join(HERE, name)
     if not os.path.isfile(p):
         continue

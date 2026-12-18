@@ -370,36 +370,37 @@ FOUND_IN = {
     "json-ld": "json-ld", "noscript": "<noscript>", "data-attr": "data-*",
     "svg": "<svg>", "link": "<a href>", "iframe": "<iframe>", "video": "<video>",
     "audio": "<audio>", "object": "<object>", "embed": "<embed>",
-    "input": "<input>", "track": "<track>",
+    "input": "<input>", "track": "<track>", "decoded": "ถอดรหัส",
 }
 
-_JSON_ESCAPE = re.compile(r"\\u00([2-7][0-9a-fA-F])")
-
-
-def _unescape(m):
-    c = int(m.group(1), 16)
-    return chr(c) if 0x21 <= c <= 0x7e else m.group(0)
+_JSON_ESCAPE = re.compile(r"\\+(u00|x)([2-7][0-9a-fA-F])")
 
 
 def decode_steps(code):
     """ขั้นที่ต้องถอดจากข้อความในโค้ด จนได้ที่อยู่รูปที่เปิดได้จริง
-    (ถอดแบบเดียวกับ scraper.clean_candidate)"""
-    c = str(code or "")
-    steps = []
-    if "\\/" in c:
+    (ถอดแบบเดียวกับ imagelinks.clean_candidate และ imagelinks.text_hits)"""
+    c = str(code or "").strip("\"' ")
+    if re.match(r"aHR0c[A-Za-z0-9+/_=-]+$", c):
+        return ["base64 → ลิงก์"]
+    steps, seen = [], set()
+    if re.search(r"\\+/", c):
         steps.append("\\/ → /")
-    seen = set()
     for m in _JSON_ESCAPE.finditer(c):
-        k = m.group(1).upper()
-        if k not in seen and m.group(0) != _unescape(m):
+        how, k = m.group(1), m.group(2).upper()
+        ch = chr(int(k, 16))
+        if k not in seen and "!" <= ch <= "~":
             seen.add(k)
-            steps.append("\\u00%s → %s" % (k, _unescape(m)))
+            steps.append("\\%s%s → %s" % (how, k, ch))
+    if re.match(r"(?i)https?%(?:25)?3A", c):
+        steps.append("%3A%2F → :/")
     if "&amp;" in c:
         steps.append("&amp; → &")
-    plain = _JSON_ESCAPE.sub(_unescape, c.replace("\\/", "/")).strip("\"' ")
+    if re.search(r"\{\w*\}", c):
+        steps.append("เติมขนาดแทน {…}")
+    plain = _JSON_ESCAPE.sub(lambda m: chr(int(m.group(2), 16)), re.sub(r"\\+/", "/", c)).strip("\"' ")
     if plain.startswith("//"):
         steps.append("เติม https:")
-    elif plain and not re.match(r"(?i)(https?:|data:)", plain):
+    elif plain and not re.match(r"(?i)(https?(:|%)|data:)", plain):
         steps.append("ต่อโดเมน")
     return steps
 

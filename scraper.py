@@ -3,26 +3,37 @@
 scraper.py — เครื่องมือสแกนรูปภาพเชิงลึก
 
 ระดับการสแกน
-  1  มาตรฐาน  : แท็ก HTML ทั้งหมด (img / srcset / picture / meta / icon / inline CSS / ลิงก์ตรง)
-  2  ละเอียด   : + ไฟล์ CSS ภายนอก, สคริปต์และ JSON-LD, noscript, SVG, แอตทริบิวต์ data-* ทุกตัว
-  3  ลึกที่สุด  : + iframe, หน้าย่อยในโดเมนเดียวกัน, สืบค้นไฟล์ต้นฉบับความละเอียดสูง,
-                  ตรวจสอบทุกลิงก์แบบขนานและตัดลิงก์เสียทิ้ง
+  1  เร็ว       : ทุกรูปที่แสดงบนหน้า (img / srcset / picture / โหลดภายหลัง / พื้นหลัง / โปสเตอร์วิดีโอ / meta / icon)
+  2  ปกติ      : + รูปที่ซ่อนในโค้ด สคริปต์ ข้อมูล JSON คอมเมนต์ แอตทริบิวต์ทุกตัว ไฟล์ CSS/JS
+                   และลิงก์ที่ถูกเข้ารหัสหรือถูกตัวย่อรูปห่อไว้
+  3  ลึกที่สุด  : + iframe, หน้าย่อยในโดเมนเดียวกัน, ไฟล์ประกอบของเว็บ, ทางเดาเพิ่มเติม,
+                   สืบค้นไฟล์ต้นฉบับโดยวัดจากความกว้างสูงจริงของภาพ
+
+ทุกระดับเปิดดูส่วนหัวของไฟล์จริง (เมื่อเปิดตรวจสอบไว้) ลิงก์ที่ไม่ใช่รูป ลิงก์เสีย
+และรูปติดตามขนาดหนึ่งจุดจะถูกตัดออก ลิงก์ที่ได้จากการเดาจะนับก็ต่อเมื่อพิสูจน์แล้วว่าเป็นรูป
+ความรู้เรื่องรูปแบบลิงก์ทั้งหมดอยู่ใน imagelinks.py
 """
 
-import json
 import queue
 import re
-import mimetypes
 import threading
 import time
 from array import array
 from bisect import bisect_left
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urljoin, urlparse, urlunparse, unquote, parse_qsl, urlencode
+from urllib.parse import urljoin, urlparse, unquote
 
+import certifi
 import requests
 from bs4 import BeautifulSoup
+from requests.adapters import HTTPAdapter
+from urllib3.util.ssl_ import create_urllib3_context
+
+from imagelinks import (
+    clean_candidate, could_be_image, css_hits, css_imports, fill_template, guess_ext, is_tracker,
+    json_hits, looks_like_image, original_candidates, parse_srcset, sniff, text_hits, unwrap,
+)
 
 # ------------------------------------------------------------------ ค่าคงที่
 
@@ -31,32 +42,22 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 )
 
-IMAGE_EXTS = {
-    "jpg", "jpeg", "jfif", "png", "gif", "webp", "avif",
-    "bmp", "svg", "ico", "tiff", "tif", "heic", "apng",
-}
-
 TIMEOUT = 20
+FILE_TIMEOUT = (6, 12)   # ไฟล์ประกอบของหน้า (CSS/JS) รอสั้นกว่าตัวหน้าเว็บ ไฟล์เดียวช้าจะได้ไม่ถ่วงทั้งหมด
 MAX_BYTES = 10 * 1024 * 1024
-MAX_ASSETS = 24          # จำนวนไฟล์ CSS/JS ภายนอกสูงสุดต่อหน้า
-MAX_PAGES = 12           # จำนวนหน้าสูงสุดในการสแกนระดับ 3
-MAX_VERIFY = 400         # จำนวนลิงก์สูงสุดที่ตรวจสอบ
-WORKERS = 12
+MAX_ASSETS = {1: 0, 2: 24, 3: 60}        # จำนวนไฟล์ CSS/JS ภายนอกสูงสุดต่อหน้า แยกตามระดับ
+MAX_GUESSES = {1: 40, 2: 160, 3: 500}    # จำนวนลิงก์ที่เดาได้สูงสุด แยกตามระดับ
+MAX_PAGES = 20           # จำนวนหน้าสูงสุดในการสแกนระดับ 3
+MAX_VERIFY = 800         # จำนวนลิงก์สูงสุดที่ตรวจสอบ
+VERIFY_SECONDS = {1: 30, 2: 45, 3: 90}   # เวลาสูงสุดของขั้นตรวจ ครบแล้วเก็บเท่าที่รู้ ไม่ให้ผู้ใช้รอไม่จบ
+ORIGINAL_SECONDS = 60
+MAX_ORIGINALS = 300      # จำนวนรูปสูงสุดที่ไปสืบหาไฟล์ต้นฉบับ
+PEEK = 65536             # อ่านส่วนต้นของไฟล์รูปเท่านี้ พอให้รู้ชนิดและความกว้างสูงจริง
+WORKERS = 16
 TRACE_FOUND_MAX = 1500   # ส่งบรรทัดโค้ดของลิงก์ที่พบไปหน้าต่างโค้ดได้มากสุดเท่านี้ต่อการค้นหา
 PING_EVERY = 15          # ไม่มีอะไรใหม่นานเท่านี้ (วินาที) ให้ส่งสัญญาณกันสายหลุด
 
-RE_URL_IN_TEXT = re.compile(
-    r"""(?:https?:)?\\?/\\?/[^\s"'<>()\\]+?\.(?:%s)(?:\?[^\s"'<>()]*)?"""
-    % "|".join(IMAGE_EXTS), re.I)
-RE_PATH_IN_TEXT = re.compile(
-    r"""["'](\\?/[^"'\s<>]+?\.(?:%s)(?:\?[^"']*)?)["']"""
-    % "|".join(IMAGE_EXTS), re.I)
-RE_CSS_URL = re.compile(r"""url\(\s*(['"]?)(.*?)\1\s*\)""", re.I | re.S)
-RE_CSS_IMPORT = re.compile(r"""@import\s+(?:url\()?\s*['"]([^'"]+)['"]""", re.I)
-
-SIZE_PARAMS = {"w", "h", "width", "height", "size", "resize", "fit", "crop",
-               "quality", "q", "dpr", "sharp", "s", "maxwidth", "maxheight",
-               "thumb", "thumbnail", "scale", "zoom"}
+BUSY = frozenset((429, 500, 502, 503, 504))     # ปลายทางตอบไม่ไหวชั่วคราว ลองใหม่ได้
 
 
 class ScrapeError(Exception):
@@ -79,51 +80,10 @@ def normalize_url(raw: str) -> str:
     return raw
 
 
-_JSON_ESCAPE = re.compile(r"\\u00([2-7][0-9a-fA-F])")
-
-
-def _unescape(m):
-    c = int(m.group(1), 16)
-    return chr(c) if 0x21 <= c <= 0x7e else m.group(0)
-
-
-def clean_candidate(u: str) -> str:
-    """ล้าง escape sequence ที่พบในสคริปต์ เช่น \\/  \\u002F และ \\u0026"""
-    if not u:
-        return ""
-    u = u.strip().strip('"\'')
-    u = u.replace("\\/", "/")
-    u = re.sub(r"\\u002[fF]", "/", u)
-    # อักขระอื่นที่ JSON เข้ารหัสไว้ เช่น \u0026 แทนเครื่องหมาย & ในพารามิเตอร์
-    # เคยพลาดมาแล้ว ลิงก์รูปจาก YouTube ติด \u0026 ไปทั้งเส้น คัดลอกไปเปิดก็เพี้ยน บางรูปถูกตัดทิ้งเป็นลิงก์เสีย
-    u = _JSON_ESCAPE.sub(_unescape, u)
-    u = re.sub(r"&amp;", "&", u)
-    if u.startswith("//"):
-        u = "https:" + u
-    return u
-
-
-def guess_ext(url: str) -> str:
-    if url.startswith("data:"):
-        mime = url[5:].split(";", 1)[0].split(",", 1)[0]
-        return (mimetypes.guess_extension(mime or "") or "").lstrip(".").lower()
-    p = urlparse(url)
-    m = re.search(r"\.([A-Za-z0-9]{2,5})$", unquote(p.path))
-    if m and m.group(1).lower() in IMAGE_EXTS:
-        return m.group(1).lower()
-    for k, v in parse_qsl(p.query):
-        if k.lower() in ("format", "fm", "ext") and v.lower() in IMAGE_EXTS:
-            return v.lower()
-    return ""
-
-
-def looks_like_image(url: str) -> bool:
-    return url.startswith("data:image/") or guess_ext(url) != ""
-
-
 def filename_of(url: str) -> str:
     if url.startswith("data:"):
         return "inline-image"
+    url = unwrap(url) or url            # ลิงก์ของตัวย่อรูป ใช้ชื่อไฟล์จริงที่ห่อไว้ข้างใน
     name = unquote(urlparse(url).path).rstrip("/").split("/")[-1]
     return name or urlparse(url).netloc
 
@@ -137,83 +97,41 @@ def same_site(a: str, b: str) -> bool:
     return len(pa) > 1 and len(pb) > 1 and pa[-2:] == pb[-2:]
 
 
-def parse_srcset(value: str):
-    out = []
-    for part in (value or "").split(","):
-        part = part.strip()
-        if not part:
-            continue
-        bits = part.split()
-        out.append((bits[0], bits[1] if len(bits) > 1 else ""))
-    return out
-
-
-# ------------------------------------------------------- การเดาไฟล์ต้นฉบับ
-
-def original_candidates(url: str):
-    """สร้างรายการ URL ที่น่าจะเป็นไฟล์ต้นฉบับความละเอียดสูงกว่า"""
-    if url.startswith("data:"):
-        return []
-    out, p = [], urlparse(url)
-    path, query = p.path, p.query
-
-    def build(new_path, new_query):
-        cand = urlunparse((p.scheme, p.netloc, new_path, p.params, new_query, ""))
-        if cand != url:
-            out.append(cand)
-
-    # 1) ตัดพารามิเตอร์ย่อขนาดออกจาก query string
-    if query:
-        kept = [(k, v) for k, v in parse_qsl(query, keep_blank_values=True)
-                if k.lower() not in SIZE_PARAMS]
-        if len(kept) != len(parse_qsl(query, keep_blank_values=True)):
-            build(path, urlencode(kept))
-
-    # 2) รูปแบบ WordPress / ทั่วไป: name-800x600.jpg → name.jpg
-    m = re.sub(r"[-_]\d{2,5}x\d{2,5}(?=\.\w{2,5}$)", "", path)
-    if m != path:
-        build(m, query)
-
-    # 3) คำต่อท้ายบอกขนาด: name_small.jpg / name-thumb.jpg
-    m = re.sub(r"[-_](?:thumb|thumbnail|small|medium|mini|tiny|preview|"
-               r"low|sm|md|s|m)(?=\.\w{2,5}$)", "", path, flags=re.I)
-    if m != path:
-        build(m, query)
-
-    # 4) โฟลเดอร์บอกขนาด: /thumb/ /thumbs/ /small/ /preview/
-    m = re.sub(r"/(?:thumbs?|thumbnails?|small|preview|resize[d]?|cache)/",
-               "/", path, flags=re.I)
-    if m != path:
-        build(m, query)
-
-    # 5) MediaWiki: /thumb/a/ab/File.jpg/220px-File.jpg → /a/ab/File.jpg
-    m = re.match(r"^(.*)/thumb(/.+?)/[^/]+$", path)
-    if m:
-        build(m.group(1) + m.group(2), query)
-
-    # 6) เส้นทางที่ฝังขนาดไว้: /w_300,h_200/ (Cloudinary) หรือ /300x200/
-    m = re.sub(r"/(?:[wh]_\d+[,/]?)+(?=/)", "/", path)
-    m = re.sub(r"/\d{2,4}x\d{2,4}(?=/)", "", m)
-    if m != path:
-        build(m, query)
-
-    # 7) Google/Blogger: =s320-c หรือ /s320/
-    m = re.sub(r"=[sw]\d+(?:-c)?$", "=s0", path)
-    if m != path:
-        build(m, query)
-    m = re.sub(r"/s\d{2,4}(?:-c)?/", "/s0/", path)
-    if m != path:
-        build(m, query)
-
-    seen, uniq = set(), []
-    for c in out:
-        if c not in seen:
-            seen.add(c)
-            uniq.append(c)
-    return uniq[:4]
-
-
 # ------------------------------------------------------------------ เครือข่าย
+
+def _tls():
+    """ใบรับรองที่เชื่อถือได้ โหลดครั้งเดียวแล้วใช้ร่วมกันทุกการเชื่อมต่อ"""
+    ctx = create_urllib3_context()
+    ctx.load_verify_locations(certifi.where())
+    return ctx
+
+
+class _Pool(HTTPAdapter):
+    """
+    ปกติทุกการเชื่อมต่อใหม่จะโหลดรายชื่อใบรับรองทั้งชุดซ้ำ เปิดรูปพร้อมกัน 16 ใบจึงรอกันเอง
+    จากใบละ 0.05 วินาทีกลายเป็นเกือบ 4 วินาที ใช้ชุดที่โหลดไว้แล้วแทน
+    ยังตรวจใบรับรองและชื่อเว็บทุกครั้งเหมือนเดิม
+    """
+    shared = None
+
+    def init_poolmanager(self, *args, **kwargs):
+        if _Pool.shared is None:
+            _Pool.shared = _tls()
+        kwargs["ssl_context"] = _Pool.shared
+        super().init_poolmanager(*args, **kwargs)
+
+    def build_connection_pool_key_attributes(self, request, verify, cert=None):
+        host, pool = super().build_connection_pool_key_attributes(request, verify, cert)
+        if verify is True:
+            pool.pop("ca_certs", None)
+            pool.pop("ca_cert_dir", None)
+        return host, pool
+
+    def cert_verify(self, conn, url, verify, cert):
+        super().cert_verify(conn, url, verify, cert)
+        if verify is True:
+            conn.ca_certs = conn.ca_cert_dir = None
+
 
 def _session():
     s = requests.Session()
@@ -222,6 +140,9 @@ def _session():
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "th,en-US;q=0.9,en;q=0.8",
     })
+    pool = _Pool(pool_connections=32, pool_maxsize=32)
+    s.mount("https://", pool)
+    s.mount("http://", pool)
     return s
 
 
@@ -250,11 +171,15 @@ def _ascii_url(u):
     return requests.utils.requote_uri(u)
 
 
-def fetch_text(sess, url, referer=None, raise_on_error=False):
+_NOT_TEXT = re.compile(r"^(?:image|video|audio|font)/|^application/(?:pdf|zip|gzip|x-rar|x-7z|x-msdownload|"
+                       r"msword|octet-stream|vnd\.(?:android|openxml|ms-))", re.I)
+
+
+def fetch_text(sess, url, referer=None, raise_on_error=False, timeout=TIMEOUT):
     """คืน (ข้อความ, url สุดท้าย, content-type) — คืน None ถ้าไม่ใช่ข้อความ"""
     headers = {"Referer": _ascii_url(referer)} if referer else {}
     try:
-        r = sess.get(url, timeout=TIMEOUT, allow_redirects=True,
+        r = sess.get(url, timeout=timeout, allow_redirects=True,
                      stream=True, headers=headers)
     except requests.exceptions.SSLError:
         if raise_on_error:
@@ -276,109 +201,96 @@ def fetch_text(sess, url, referer=None, raise_on_error=False):
             raise ScrapeError(f"ปลายทางตอบกลับสถานะ {r.status_code} — "
                               f"อาจต้องเข้าสู่ระบบ หรือหน้าดังกล่าวไม่มีอยู่")
         return None, r.url, ctype
-    if "image/" in ctype:
+    if _NOT_TEXT.match(ctype):
         r.close()
         return None, r.url, ctype
 
-    data = r.raw.read(MAX_BYTES, decode_content=True)
+    parts, size, end = [], 0, time.monotonic() + 30
+    try:
+        for part in r.iter_content(32768):
+            parts.append(part)
+            size += len(part)
+            if size >= MAX_BYTES or time.monotonic() > end:
+                break
+    except requests.exceptions.RequestException:
+        # สายหลุดกลางไฟล์ ใช้เท่าที่ได้มา ถ้าไม่ได้อะไรเลยถือว่าดึงไม่สำเร็จ
+        if not parts:
+            if raise_on_error:
+                raise ScrapeError("เชื่อมต่อไม่สำเร็จ: ปลายทางตัดการเชื่อมต่อระหว่างส่งข้อมูล")
+            return None, r.url, ctype
     final = r.url
     r.close()
-    return decode_text(data, ctype), final, ctype
+    return decode_text(b"".join(parts)[:MAX_BYTES], ctype), final, ctype
 
 
-def head_info(url, sess=None):
-    s = sess or _session()
+def _peek(s, url, referer, timeout, most=PEEK, ranged=True):
+    """เปิดดูส่วนต้นของไฟล์ คืน (คำตอบ, ข้อมูลส่วนต้น)"""
+    headers = {"Referer": _ascii_url(referer), "Accept": "image/*,*/*;q=0.8", "Accept-Encoding": "identity"}
+    if ranged:
+        headers["Range"] = "bytes=0-%d" % (most - 1)
+    r = s.get(url, timeout=timeout, allow_redirects=True, stream=True, headers=headers)
+    data = b""
     try:
-        r = s.head(url, timeout=12, allow_redirects=True,
-                   headers={"Referer": _ascii_url(url)})
-        if r.status_code >= 400 or "Content-Length" not in r.headers:
-            r = s.get(url, timeout=12, allow_redirects=True, stream=True,
-                      headers={"Referer": _ascii_url(url), "Range": "bytes=0-0"})
-            r.close()
-    except requests.exceptions.RequestException:
-        return {"ok": False, "status": 0, "bytes": None, "content_type": ""}
+        if r.status_code < 400:
+            for part in r.iter_content(16384):
+                data += part
+                if len(data) >= most:
+                    break
+    finally:
+        r.close()
+    return r, data
 
+
+def head_info(url, sess=None, referer=None, timeout=12):
+    """
+    ดูว่าลิงก์นี้เป็นรูปจริงไหม โดยดูจากเนื้อไฟล์ ไม่ใช่แค่ที่ปลายทางบอก
+    ok    เป็นรูปและเปิดได้     dead  แน่ใจแล้วว่าเปิดไม่ได้หรือไม่ใช่รูป     late  ปลายทางตอบช้าเกินไป ยังสรุปไม่ได้
+    """
+    s = sess or _session()
+    out = {"ok": False, "status": 0, "bytes": None, "content_type": "", "width": None, "height": None}
+    r, data = None, b""
+    try:
+        # เปิดแบบเดียวกับที่เบราว์เซอร์เปิดรูปจากหน้านั้นก่อน
+        for ref in OrderedDict.fromkeys(x for x in (referer, url) if x):
+            r, data = _peek(s, url, ref, timeout)
+            if r.status_code in (400, 405, 416, 501):       # บางเว็บไม่รับการขออ่านเฉพาะส่วนต้น
+                r, data = _peek(s, url, ref, timeout, ranged=False)
+            if r.status_code not in (401, 403):
+                break
+        kind, w, h = sniff(data)
+        if kind in ("jpg", "avif", "heic") and not w and len(data) >= PEEK:
+            # ข้อมูลกล้องที่ฝังมายาวมาก ขนาดภาพอยู่ลึกกว่าที่อ่านมา
+            more = _peek(s, url, referer or url, timeout, most=PEEK * 6)[1]
+            kind, w, h = sniff(more) if len(more) > len(data) else (kind, w, h)
+    except requests.exceptions.Timeout:
+        return dict(out, late=True)
+    except (requests.exceptions.RequestException, ValueError):
+        return dict(out, dead=True)
+
+    ctype = r.headers.get("Content-Type", "").lower()
+    if kind == "svg" and "html" in ctype and not re.match(rb"\s*<(?:svg|\?xml)", data[:200]):
+        kind = "html"
     size = r.headers.get("Content-Length")
     rng = r.headers.get("Content-Range", "")
-    if rng and "/" in rng:
-        tail = rng.split("/")[-1]
-        size = tail if tail.isdigit() else size
-    ctype = r.headers.get("Content-Type", "")
+    if "/" in rng:
+        size = rng.split("/")[-1]
+    size = int(size) if size and str(size).isdigit() else (len(data) if 0 < len(data) < PEEK else None)
+    wait = r.headers.get("Retry-After") or ""
+    good = r.status_code < 400
+    ok = good and kind != "html" and size != 0 and bool(
+        kind or not ctype or "image" in ctype or "octet-stream" in ctype)
     return {
-        "ok": r.status_code < 400 and (not ctype or "image" in ctype
-                                       or "octet-stream" in ctype),
-        "status": r.status_code,
-        "bytes": int(size) if size and str(size).isdigit() else None,
-        "content_type": ctype,
+        "ok": ok,
+        "dead": r.status_code in (404, 410) or (good and not ok),
+        "status": 200 if r.status_code == 206 else r.status_code,
+        "bytes": size,
+        "content_type": r.headers.get("Content-Type", ""),
         "final_url": r.url,
+        "kind": kind,
+        "width": w or None,
+        "height": h or None,
+        "wait": int(wait) if r.status_code == 429 and wait.isdigit() else 0,
     }
-
-
-# ------------------------------------------------------- ตัวดึงจากเนื้อหา
-
-# ตัวดึงแต่ละตัวคืนทั้งข้อความดิบตามที่เขียนไว้ในโค้ดและที่อยู่ที่ถอดเสร็จแล้ว
-# ข้อความดิบใช้ชี้ให้ผู้ใช้เห็นในหน้าต่างโค้ดว่าเจอลิงก์ตรงไหน และถอดอะไรออกไปบ้าง
-
-def _css_hits(text, base):
-    """(ตำแหน่ง, ข้อความดิบ, ที่อยู่เต็ม) ของรูปใน url(...) ของ CSS"""
-    for m in RE_CSS_URL.finditer(text or ""):
-        u = clean_candidate(m.group(2))
-        if u and not u.startswith("#") and (looks_like_image(u) or u.startswith("data:image/")):
-            yield m.start(2), m.group(2), urljoin(base, u)
-
-
-def urls_from_css(text, base):
-    return [u for _, _, u in _css_hits(text, base)]
-
-
-def imports_from_css(text, base):
-    return [urljoin(base, m.group(1)) for m in RE_CSS_IMPORT.finditer(text or "")]
-
-
-def _script_hits(text, base):
-    """(ตำแหน่ง, ข้อความดิบ, ที่อยู่เต็ม) ของลิงก์รูปที่ฝังอยู่ในสคริปต์"""
-    for m in RE_URL_IN_TEXT.finditer(text or ""):
-        u = clean_candidate(m.group(0))
-        if u.startswith("//"):
-            u = "https:" + u
-        yield m.start(), m.group(0), urljoin(base, u)
-    for m in RE_PATH_IN_TEXT.finditer(text or ""):
-        yield m.start(1), m.group(1), urljoin(base, clean_candidate(m.group(1)))
-
-
-def urls_from_script(text, base):
-    return [u for _, _, u in _script_hits(text, base)]
-
-
-def _jsonld_hits(text, base):
-    """(ข้อความดิบ, ที่อยู่เต็ม) ของรูปในข้อมูล JSON"""
-    out = []
-    try:
-        data = json.loads(text)
-    except (ValueError, TypeError):
-        return out
-
-    keys = {"image", "thumbnailurl", "contenturl", "logo", "photo",
-            "primaryimageofpage", "screenshot", "images"}
-
-    def walk(node, in_image_key=False):
-        if isinstance(node, dict):
-            for k, v in node.items():
-                walk(v, k.lower() in keys)
-        elif isinstance(node, list):
-            for v in node:
-                walk(v, in_image_key)
-        elif isinstance(node, str):
-            u = clean_candidate(node)
-            if u.startswith(("http://", "https://", "/")) and (in_image_key or looks_like_image(u)):
-                out.append((node, urljoin(base, u)))
-
-    walk(data)
-    return out
-
-
-def urls_from_jsonld(text, base):
-    return [u for _, u in _jsonld_hits(text, base)]
 
 
 # ------------------------------------------------------- หน้าต่างโค้ด
@@ -479,6 +391,62 @@ class _Stopped(Exception):
 
 # ------------------------------------------------------------------ ตัวหลัก
 
+_IMG_TAG = re.compile(r"^(?:img|[\w-]+-(?:img|image|picture)|(?:img|image|picture)-[\w-]+)$", re.I)
+_SRCSET = re.compile(r"\S\s+\d+(?:\.\d+)?[wx]\s*(?:,|$)")
+_URL_START = re.compile(r"(?:https?:)?//|/(?!/)|\.{1,2}/", re.I)
+_LAZY_SURE = frozenset((
+    "data-src", "data-original", "data-lazy-src", "data-lazy", "data-original-src", "data-srcset", "data-lazy-srcset",
+    "data-src-set", "lazy-src", "data-image-src", "data-img-src", "data-hi-res-src", "data-full-src", "data-large-src"))
+# ชื่อแอตทริบิวต์ที่บอกใบ้ว่าค่าข้างในเป็นรูป
+_IMG_ATTR = re.compile(r"(?:^|[-_:])(?:src|srcset|img|image|original|lazy|full|large|big|hi-?res|retina|zoom|photo|pic|"
+                       r"picture|thumb|thumbnail|poster|bg|background|cover|avatar|banner|logo|icon)s?(?:$|[-_])", re.I)
+_META_IMG = re.compile(r"(?:^|[:_.-])(?:image\d*|thumbnail(?:url)?|tileimage|[\w]*logo)(?::(?:url|src|secure_url))?$")
+_PLAIN_ATTRS = frozenset(("class", "id", "style", "alt", "title", "srcset", "imagesrcset", "poster", "background",
+                          "width", "height", "rel", "type", "name", "role", "aria-label", "placeholder", "integrity"))
+_DONE_ATTRS = frozenset((("img", "src"), ("a", "href"), ("source", "src"), ("image", "href"), ("image", "xlink:href"),
+                         ("script", "src"), ("link", "href"), ("iframe", "src"), ("form", "action"), ("base", "href")))
+FOUND_TAGS = frozenset(("object", "embed", "video", "audio", "input", "track", "iframe"))
+_CODE_OPEN = re.compile(r"<(script|style)\b", re.I)
+_CODE_CLOSE = {n: re.compile("</" + n, re.I) for n in ("script", "style")}
+# คลังสคริปต์สาธารณะและระบบโฆษณา ไม่มีรูปของเว็บนี้อยู่ข้างใน
+_PUBLIC_LIB = re.compile(r"cdnjs|jsdelivr|unpkg|googleapis|gstatic|google|jquery|bootstrapcdn|cloudflareinsights|"
+                         r"facebook|twitter|tiktok|hotjar|clarity|segment|sentry|newrelic|nr-data|optimizely|adservice|"
+                         r"doubleclick|criteo|taboola|outbrain|onetrust|cookielaw|recaptcha|stripe|paypal|intercom", re.I)
+# หน้าที่ไม่ควรตามไป: ออกจากระบบ ตะกร้า บัญชี และไฟล์ที่ไม่ใช่หน้าเว็บ
+_SKIP_PAGE = re.compile(r"/(?:log-?(?:in|out)|sign-?(?:in|out|up)|register|cart|checkout|account|wp-admin|wp-login|auth|"
+                        r"password|unsubscribe|delete|remove|add-to-cart)\b|[?&](?:action|add-to-cart|logout)=", re.I)
+_GOOD_PAGE = re.compile(r"gallery|album|photo|image|picture|product|collection|portfolio|media|wallpaper|รูป|ภาพ", re.I)
+
+
+def without_code(html):
+    """หน้าเว็บที่แทนเนื้อสคริปต์และสไตล์ด้วยช่องว่างยาวเท่าเดิม ตำแหน่งของส่วนอื่นจึงไม่เลื่อน"""
+    out, at = [], 0
+    while True:
+        m = _CODE_OPEN.search(html, at)
+        a = html.find(">", m.end()) + 1 if m else 0
+        if not a:
+            out.append(html[at:])
+            return "".join(out)
+        end = _CODE_CLOSE[m.group(1).lower()].search(html, a)
+        b = end.start() if end else len(html)
+        out += [html[at:a], " " * (b - a)]
+        at = b
+
+
+def rank_pages(links, start):
+    """เรียงหน้าที่น่าจะมีรูปก่อน: หน้าถัดไป อัลบั้ม แล้วหน้าในหมวดเดียวกัน"""
+    first = urlparse(start).path.strip("/").split("/")[0]
+
+    def score(item):
+        url, rel = item
+        p = urlparse(url)
+        path = unquote(p.path)
+        return -(6 * ("next" in rel) + 4 * bool(re.search(r"(?:^|&)(?:page|p)=\d+|/page/\d+", p.query + path))
+                 + 3 * bool(_GOOD_PAGE.search(path)) + 2 * bool(first and path.strip("/").split("/")[0] == first))
+    return [u for u, _ in sorted(links, key=score)]
+
+
+
 class Scanner:
     def __init__(self, level=2, include_data_uri=False, follow_pages=False,
                  find_originals=True, verify=True, trace=None, stop=None):
@@ -491,8 +459,14 @@ class Scanner:
         self.follow_pages = follow_pages and self.level >= 3
         self.find_originals = find_originals and self.level >= 3
         self.verify = verify
+        self.proving = verify or self.level >= 3     # มีขั้นเปิดดูไฟล์จริงไหม
         self.sess = _session()
         self.records = OrderedDict()
+        self.sure = 0            # จำนวนรูปที่แน่ใจแล้ว ไม่นับลิงก์ที่ยังเดาอยู่
+        self.guesses = 0
+        self._files = set()      # ไฟล์ CSS/JS ที่อ่านไปแล้ว หน้าถัดไปใช้ไฟล์เดิมไม่ต้องอ่านซ้ำ
+        self._late = Counter()   # เว็บไหนตอบช้าไปแล้วกี่ครั้ง
+        self._full = Counter()   # เว็บไหนบอกว่าขอถี่เกินไปให้รอนาน ๆ แล้วกี่ครั้ง
         self.stats = {"pages": 0, "css": 0, "scripts": 0, "iframes": 0,
                       "checked": 0, "removed": 0, "originals": 0}
         self.trace = trace
@@ -516,18 +490,23 @@ class Scanner:
         self._docs += 1
         self._doc = _Doc(text, lang, self._docs)
 
-    def get(self, url, referer=None, raise_on_error=False):
+    def get(self, url, referer=None, raise_on_error=False, timeout=TIMEOUT):
         """ดึงข้อความหนึ่งไฟล์ ก่อนดึงดูก่อนว่าผู้ใช้ยังรออยู่ไหม"""
         self.check()
-        return fetch_text(self.sess, url, referer=referer, raise_on_error=raise_on_error)
+        return fetch_text(self.sess, url, referer=referer, raise_on_error=raise_on_error, timeout=timeout)
 
-    def _tell_found(self, url, source, code, el, at):
-        """ส่งบรรทัดโค้ดตรงที่พบลิงก์นี้ไปที่หน้าต่างโค้ด"""
-        self._told_found += 1
-        if self._told_found > TRACE_FOUND_MAX:
-            if self._told_found == TRACE_FOUND_MAX + 1:
-                self.trace({"k": "more"})
-            return
+    def get_many(self, urls, referer, timeout=FILE_TIMEOUT):
+        """ดึงหลายไฟล์พร้อมกัน แต่ส่งคืนตามลำดับเดิม ผลลัพธ์จึงเรียงเหมือนกันทุกครั้งที่ค้น"""
+        ex = ThreadPoolExecutor(max_workers=8)
+        try:
+            jobs = [ex.submit(self.get, u, referer, False, timeout) for u in urls]
+            for u, j in zip(urls, jobs):
+                yield (u,) + j.result()
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+
+    def _row_event(self, url, source, code, el, at):
+        """บรรทัดโค้ดตรงที่พบลิงก์นี้ สำหรับหน้าต่างโค้ด"""
         code = str(code or "")
         doc, row = self._doc, None
         if doc is not None:
@@ -535,42 +514,70 @@ class Scanner:
             if pos >= 0:
                 row = doc.peek(pos, size)
                 code = doc.text[pos:pos + size]      # ตามที่เขียนไว้จริงในไฟล์
-        self.trace({"k": "found", "doc": doc.id if doc else 0, "lang": _row_lang(doc, source, el),
-                    "row": row, "code": code[:300], "url": url[:500],
-                    "source": source, "count": len(self.records)})
+        return {"k": "found", "doc": doc.id if doc else 0, "lang": _row_lang(doc, source, el),
+                "row": row, "code": code[:300], "url": url[:500], "source": source}
+
+    def _tell(self, ev):
+        """ส่งบรรทัดโค้ดไปที่หน้าต่างโค้ด"""
+        self._told_found += 1
+        if self._told_found > TRACE_FOUND_MAX:
+            if self._told_found == TRACE_FOUND_MAX + 1:
+                self.trace({"k": "more"})
+            return
+        self.trace(dict(ev, count=self.sure))
+
+    def _confirm(self, rec):
+        """ลิงก์ที่เดาไว้ พิสูจน์แล้วว่าเป็นรูป"""
+        rec.pop("_weak", None)
+        self.sure += 1
+        ev = rec.pop("_ev", None)
+        if ev:
+            self._tell(ev)
 
     # ---- เก็บผลลัพธ์
     def add(self, raw, source, base, alt="", w="", h="", srcset="", page="",
-            code=None, el=None, at=None):
+            code=None, el=None, at=None, weak=False):
         """
-        code: ข้อความตามที่เขียนไว้ในโค้ด ถ้าต่างจาก raw (เช่นก่อนถอด \\/ หรือก่อนต่อโดเมน)
+        code: ข้อความตามที่เขียนไว้ในโค้ด ถ้าต่างจาก raw (เช่นก่อนถอดรหัสหรือก่อนต่อโดเมน)
         el, at: แท็กหรือตำแหน่งในไฟล์ที่พบ ใช้ชี้บรรทัดในหน้าต่างโค้ด
+        weak: เป็นการเดา จะนับเป็นผลลัพธ์ก็ต่อเมื่อเปิดดูแล้วเป็นรูปจริง
         """
         u = clean_candidate(raw)
-        if not u or u.startswith(("javascript:", "about:", "mailto:", "#")):
+        if not u or u.startswith(("javascript:", "about:", "mailto:", "blob:", "#")):
             return
         if u.startswith("data:"):
             if not (self.include_data_uri and u.startswith("data:image/")):
                 return
-            full = u[:200000]
+            full, weak = u[:200000], False
         else:
+            if "{" in u or "%7b" in u.lower():      # ลิงก์แม่แบบที่เว็บรอเติมขนาด
+                u, weak = fill_template(u), True
             try:
                 full = urljoin(base, u)
+                p = urlparse(full)
+                if not u or p.scheme not in ("http", "https") or not p.hostname:
+                    return
             except ValueError:
                 return
-            if urlparse(full).scheme not in ("http", "https"):
-                return
             full = full.split("#")[0]
+            if is_tracker(full):
+                return
 
-        if full in self.records:
-            rec = self.records[full]
+        rec = self.records.get(full)
+        if rec is not None:
             if alt and not rec["alt"]:
                 rec["alt"] = alt.strip()[:300]
             if w and not rec["width"]:
                 rec["width"], rec["height"] = str(w), str(h)
+            if rec.get("_weak") and not weak:
+                self._confirm(rec)
             return
+        if weak:
+            if not self.proving or self.guesses >= MAX_GUESSES.get(self.level, 160):
+                return
+            self.guesses += 1
 
-        self.records[full] = {
+        rec = self.records[full] = {
             "url": full,
             "source": source,
             "alt": (alt or "").strip()[:300],
@@ -582,8 +589,227 @@ class Scanner:
             "host": urlparse(full).netloc,
             "page": page,
         }
-        if self.trace:
-            self._tell_found(full, source, raw if code is None else code, el, at)
+        shown = raw if code is None else code
+        ev = self._row_event(full, source, shown, el, at) if self.trace else None
+        if weak:
+            rec["_weak"], rec["_ev"] = True, ev
+        else:
+            self.sure += 1
+            if ev:
+                self._tell(ev)
+        # ลิงก์ของตัวย่อรูป มีลิงก์ไฟล์จริงซ่อนอยู่ข้างใน
+        if self.level >= 2 and not full.startswith("data:"):
+            inner = unwrap(full)
+            if inner:
+                self.add(inner, "decoded", base, alt, page=page, code=shown, el=el, at=at, weak=True)
+
+    # ---- ระดับ 1 : รูปที่แสดงบนหน้า
+    def _value(self, el, key, v, source, base, page, alt="", sure=False):
+        """ค่าของแอตทริบิวต์หนึ่งตัว อาจเป็นลิงก์เดียว ชุดความละเอียด หรือคำสั่ง CSS"""
+        v = v.strip()
+        if len(v) < 5 or v.startswith("data:"):
+            return
+        if _SRCSET.search(v):
+            for u, _ in parse_srcset(v):
+                if looks_like_image(u) or could_be_image(u):
+                    self.add(u, source, base, alt, srcset=v, page=page, el=el,
+                             weak=not (sure or looks_like_image(u)))
+        elif "url(" in v:
+            for _, raw, u, weak in css_hits(v, base):
+                self.add(u, source, base, alt, page=page, code=raw, el=el, weak=weak)
+        elif looks_like_image(clean_candidate(v)):
+            # ชื่อไฟล์ลอย ๆ อาจเป็นแค่คำบรรยาย ไม่ใช่ลิงก์
+            self.add(v, source, base, alt, page=page, el=el, weak="/" not in v and not sure)
+        elif _URL_START.match(v) and not re.search(r"\s", v) and could_be_image(v) and (sure or _IMG_ATTR.search(key)):
+            self.add(v, source, base, alt, page=page, el=el, weak=not sure)
+
+    def _tags(self, soup, base, page):
+        for img in soup.find_all(_IMG_TAG):
+            alt = img.get("alt") or ""
+            w, h = img.get("width", ""), img.get("height", "")
+            ss = img.get("srcset") or img.get("data-srcset") or ""
+            self.add(img.get("src"), "img", base, alt, w, h, ss, page, el=img)
+            for u, _ in parse_srcset(img.get("srcset")):
+                self.add(u, "srcset", base, alt, "", "", ss, page, el=img)
+            for k, v in img.attrs.items():
+                if isinstance(v, str) and k not in ("src", "srcset", "alt", "title", "style", "href", "longdesc"):
+                    if k.startswith("data-") or "src" in k or "lazy" in k:
+                        self._value(img, k, v, "srcset" if "srcset" in k else "lazy", base, page, alt,
+                                    sure=k in _LAZY_SURE)
+
+        for s in soup.find_all("source"):
+            film = s.parent is not None and s.parent.name in ("video", "audio")
+            for k in ("srcset", "data-srcset", "data-lazy-srcset"):
+                for u, _ in parse_srcset(s.get(k)):
+                    self.add(u, "picture", base, "", "", "", s.get(k), page, el=s)
+            src = s.get("src") or s.get("data-src")
+            if src and (looks_like_image(src) or not film and not (s.get("type") or "").startswith(("video", "audio"))):
+                self.add(src, "picture", base, page=page, el=s)
+
+        for v in soup.find_all(["video", "input", "image"]):
+            if v.name == "video":
+                self.add(v.get("poster") or v.get("data-poster"), "video", base, page=page, el=v)
+            elif v.name == "image":
+                self.add(v.get("href") or v.get("xlink:href"), "svg", base, page=page, el=v)
+            elif (v.get("type") or "").lower() == "image":
+                self.add(v.get("src"), "input", base, page=page, el=v)
+
+        for meta in soup.find_all("meta", content=True):
+            key = (meta.get("property") or meta.get("name") or meta.get("itemprop") or "").lower()
+            if _META_IMG.search(key):
+                self.add(meta["content"], "meta", base, page=page, el=meta)
+
+        for link in soup.find_all("link"):
+            rel = " ".join(link.get("rel") or []).lower()
+            href = link.get("href")
+            if "icon" in rel or "image_src" in rel or "startup-image" in rel:
+                self.add(href, "icon", base, page=page, el=link)
+            elif ("preload" in rel and (link.get("as") or "").lower() == "image") or link.get("itemprop") in (
+                    "image", "logo", "thumbnailUrl", "contentUrl"):
+                self.add(href, "img", base, page=page, el=link)
+            elif href and "preload" in rel and looks_like_image(href):
+                self.add(href, "img", base, page=page, el=link)
+            for u, _ in parse_srcset(link.get("imagesrcset")):
+                self.add(u, "srcset", base, page=page, el=link)
+
+        for el in soup.find_all(style=True):
+            for _, raw, u, weak in css_hits(el["style"], base):
+                self.add(u, "css", base, page=page, code=raw, el=el, weak=weak)
+        for el in soup.find_all(background=True):
+            self._value(el, "background", el["background"], "css", base, page, sure=True)
+        for st in soup.find_all("style"):
+            for _, raw, u, weak in css_hits(st.get_text(), base):
+                self.add(u, "css", base, page=page, code=raw, el=st, weak=weak)
+
+        for a in soup.find_all("a", href=True):
+            if looks_like_image(urljoin(base, a["href"]) if _URL_START.match(a["href"]) else a["href"]):
+                self.add(a["href"], "link", base,
+                         a.get_text(strip=True)[:120], page=page, el=a)
+
+    # ---- ระดับ 2 : รูปที่ซ่อนอยู่ในโค้ด
+    def _hidden(self, soup, html, base, page):
+        for el in soup.find_all(True):
+            for k, v in el.attrs.items():
+                if not isinstance(v, str) or len(v) < 5 or k in _PLAIN_ATTRS or (el.name, k) in _DONE_ATTRS:
+                    continue
+                v = v.strip()
+                if "<img" in v or "&lt;img" in v:           # เช่น <iframe srcdoc="...">
+                    self._tags(BeautifulSoup(v, "html.parser"), base, page)
+                elif v[:1] in "[{":
+                    for raw, u, weak in json_hits(v, base):
+                        self.add(u, "data-attr", base, page=page, code=raw, el=el, weak=weak)
+                elif k in ("href", "src", "data", "value", "content", "action"):
+                    if looks_like_image(v):
+                        self.add(v, {"use": "svg"}.get(el.name, el.name if el.name in FOUND_TAGS else "data-attr"),
+                                 base, page=page, el=el, weak=k in ("value", "content"))
+                else:
+                    self._value(el, k, v, "data-attr", base, page)
+
+        for sc in soup.find_all("script"):
+            body = sc.string or sc.get_text() or ""
+            if not body.strip() or sc.get("src"):
+                continue
+            if "json" in (sc.get("type") or "").lower() or body.lstrip()[:1] in "[{":
+                kind = "json-ld" if "ld+json" in (sc.get("type") or "").lower() else "script"
+                for raw, u, weak in json_hits(body, base):
+                    self.add(u, kind, base, page=page, code=raw, el=sc, weak=weak)
+            for _, raw, u, weak, how in text_hits(body, base):
+                if how != "rel" or "/" in raw or self.level >= 3:
+                    self.add(u, "decoded" if how == "dec" else "script", base, page=page, code=raw, el=sc, weak=weak)
+
+        # กวาดทั้งหน้าอีกรอบ เก็บที่หลงอยู่ในคอมเมนต์หรือที่แปลก ๆ (เว้นเนื้อสคริปต์และสไตล์ที่อ่านไปแล้ว)
+        for at, raw, u, weak, how in text_hits(without_code(html), base, relative=False):
+            self.add(u, "decoded" if how == "dec" else "data-attr", base, page=page, code=raw, at=at, weak=weak)
+
+    # ---- ระดับ 2 ขึ้นไป : ไฟล์ CSS / JS ของหน้า
+    def _file_list(self, soup, base, page):
+        sheets, scripts = [], []
+        for lk in soup.find_all("link", href=True):
+            rel = " ".join(lk.get("rel") or []).lower()
+            kind = (lk.get("as") or "").lower()
+            if "stylesheet" in rel or ("preload" in rel and kind == "style"):
+                sheets.append(urljoin(base, lk["href"]))
+            elif self.level >= 3 and ("modulepreload" in rel or ("preload" in rel and kind == "script")):
+                scripts.append(urljoin(base, lk["href"]))
+        for sc in soup.find_all("script", src=True):
+            scripts.append(urljoin(base, sc["src"]))
+        # สคริปต์ของเว็บเองมักฝากไว้คนละโดเมน ดูได้จากการที่รูปหรือสไตล์ของหน้ามาจากที่เดียวกัน
+        own = {urlparse(u).netloc for u in sheets} | {r["host"] for r in self.records.values()}
+
+        def ours(u):
+            if same_site(u, page):
+                return True
+            host = urlparse(u).netloc
+            return not _PUBLIC_LIB.search(host) and not is_tracker(u) and (host in own or self.level >= 3)
+
+        out = []
+        for kind, u in [("css", u) for u in sheets] + [("js", u) for u in scripts if ours(u)]:
+            if u.startswith(("http://", "https://")) and u not in self._files:
+                self._files.add(u)
+                out.append((kind, u))
+        return out[:MAX_ASSETS.get(self.level, 24)]
+
+    def _read_files(self, soup, base, page, progress):
+        todo, depth = self._file_list(soup, base, page), 0
+        while todo and depth < 3:
+            kinds, more = {u: k for k, u in todo}, []
+            for url, text, furl, _ in self.get_many([u for _, u in todo], page):
+                kind = kinds[url]
+                if progress:
+                    progress("asset", f"อ่านไฟล์ {kind.upper()}: {filename_of(url)}")
+                if not text or text.lstrip()[:15].lower().startswith(("<!doctype", "<html")):
+                    continue
+                self.use(text, kind)
+                if kind == "css":
+                    self.stats["css"] += 1
+                    for at, raw, u, weak in css_hits(text, furl):
+                        self.add(u, "css-file", furl, page=page, code=raw, at=at, weak=weak)
+                    for u in css_imports(text, furl)[:8]:
+                        if u not in self._files:
+                            self._files.add(u)
+                            more.append(("css", u))
+                else:
+                    self.stats["scripts"] += 1
+                    self._script_file(text, furl, base, page)
+            todo, depth = more[:16], depth + 1
+
+    def _script_file(self, text, furl, base, page):
+        away = urlparse(furl).netloc != urlparse(page).netloc
+        for at, raw, u, weak, how in text_hits(text, furl):
+            c = clean_candidate(raw)
+            if how == "dec":
+                spots = [(u, "decoded", True)]
+            elif how == "rel":
+                # ไม่รู้ว่านับจากโฟลเดอร์ไหน เบราว์เซอร์นับจากหน้าเว็บ แต่หลายเว็บต่อกับที่เก็บไฟล์ของตัวเอง
+                if self.level < 3 and "/" not in c:
+                    continue
+                spots = [(urljoin(base, c), "js-file", True)]
+                if self.level >= 3:
+                    spots += [(u, "js-file", True), (urljoin(furl, "/" + c.lstrip("./")), "js-file", True)]
+            elif c.startswith("/") and away:
+                spots = [(urljoin(base, c), "js-file", True), (u, "js-file", True)]
+            else:
+                spots = [(u, "js-file", weak)]
+            for full, source, guess in spots:
+                self.add(full, source, furl, page=page, code=raw, at=at, weak=guess)
+
+    # ---- ระดับ 3 : ข้อมูลประกอบของเว็บ
+    def _site_files(self, soup, base, page):
+        jobs = []
+        for lk in soup.find_all("link", href=True):
+            rel, kind = " ".join(lk.get("rel") or []).lower(), (lk.get("type") or "").lower()
+            if "manifest" in rel or "json+oembed" in kind:
+                u = urljoin(base, lk["href"])
+                if u not in self._files and same_site(u, page):
+                    self._files.add(u)
+                    jobs.append(u)
+        for url, text, furl, _ in self.get_many(jobs[:4], page):
+            if text:
+                self.use(text, "js")
+                for raw, u, _w in json_hits(text.replace('"src"', '"image"'), furl):
+                    self.add(u, "icon", furl, page=page, code=raw, weak=True)
+        for name in ("/favicon.ico", "/apple-touch-icon.png"):
+            self.add(urljoin(page, name), "icon", base, page=page, weak=True)
 
     # ---- สแกน HTML หนึ่งหน้า
     def scan_html(self, html, base, page_url, progress=None):
@@ -592,205 +818,156 @@ class Scanner:
         bt = soup.find("base", href=True)
         if bt:
             base = urljoin(base, bt["href"].strip())
-
-        # --- ระดับ 1 : แท็กรูปโดยตรง
-        for img in soup.find_all("img"):
-            alt = img.get("alt", "")
-            w, h = img.get("width", ""), img.get("height", "")
-            ss = img.get("srcset") or img.get("data-srcset") or ""
-            self.add(img.get("src"), "img", base, alt, w, h, ss, page_url, el=img)
-            for u, _ in parse_srcset(ss):
-                self.add(u, "srcset", base, alt, "", "", ss, page_url, el=img)
-            for k, v in img.attrs.items():
-                if k.startswith("data-") and isinstance(v, str) and v.strip():
-                    if looks_like_image(v) or v.startswith(("http", "/")):
-                        self.add(v, "lazy", base, alt, w, h, "", page_url, el=img)
-
-        for s in soup.find_all("source"):
-            ss = s.get("srcset") or s.get("data-srcset") or ""
-            for u, _ in parse_srcset(ss):
-                self.add(u, "picture", base, "", "", "", ss, page_url, el=s)
-            self.add(s.get("src"), "picture", base, page=page_url, el=s)
-
-        for meta in soup.find_all("meta"):
-            key = (meta.get("property") or meta.get("name") or "").lower()
-            if key in ("og:image", "og:image:url", "og:image:secure_url", "image",
-                       "twitter:image", "twitter:image:src", "thumbnail",
-                       "msapplication-tileimage", "itemprop"):
-                self.add(meta.get("content"), "meta", base, page=page_url, el=meta)
-
-        for link in soup.find_all("link", href=True):
-            rel = " ".join(link.get("rel") or []).lower()
-            if "icon" in rel or "image_src" in rel or "preload" in rel:
-                if "icon" in rel or looks_like_image(link["href"]):
-                    self.add(link["href"], "icon", base, page=page_url, el=link)
-
-        for el in soup.find_all(style=True):
-            for _, raw, u in _css_hits(el["style"], base):
-                self.add(u, "css", base, page=page_url, code=raw, el=el)
-
-        for a in soup.find_all("a", href=True):
-            if looks_like_image(a["href"]):
-                self.add(a["href"], "link", base,
-                         a.get_text(strip=True)[:120], page=page_url, el=a)
-
-        if self.level < 2:
-            return soup, base
-
-        # --- ระดับ 2 : เนื้อหาที่ซ่อนอยู่
-        for tag in soup.find_all(["object", "embed", "video", "audio",
-                                  "input", "track", "iframe"]):
-            for attr in ("src", "data", "poster", "href"):
-                v = tag.get(attr)
-                if v and looks_like_image(v):
-                    self.add(v, tag.name, base, page=page_url, el=tag)
-
-        for im in soup.find_all(["image", "use"]):
-            v = im.get("href") or im.get("xlink:href")
-            if v:
-                self.add(v, "svg", base, page=page_url, el=im)
-
-        for ns in soup.find_all("noscript"):
-            inner = BeautifulSoup(ns.decode_contents(), "html.parser")
-            for img in inner.find_all("img"):
-                self.add(img.get("src"), "noscript", base,
-                         img.get("alt", ""), page=page_url, el=ns)
-                for u, _ in parse_srcset(img.get("srcset") or ""):
-                    self.add(u, "noscript", base, page=page_url, el=ns)
-
-        # แอตทริบิวต์ data-* บนทุกแท็ก
-        for el in soup.find_all(True):
-            for k, v in el.attrs.items():
-                if not k.startswith("data-") or not isinstance(v, str):
-                    continue
-                v = v.strip()
-                if len(v) > 4 and looks_like_image(v) and not v.startswith("data:"):
-                    self.add(v, "data-attr", base, page=page_url, el=el)
-                elif v.startswith("[") or v.startswith("{"):
-                    for raw, u in _jsonld_hits(v, base):
-                        self.add(u, "data-attr", base, page=page_url, code=raw, el=el)
-
-        # <style> ภายในหน้า
-        for st in soup.find_all("style"):
-            for _, raw, u in _css_hits(st.get_text(), base):
-                self.add(u, "css", base, page=page_url, code=raw, el=st)
-
-        # <script> ภายในหน้า + JSON-LD
-        for sc in soup.find_all("script"):
-            stype = (sc.get("type") or "").lower()
-            body = sc.string or sc.get_text() or ""
-            if not body.strip():
-                continue
-            if "json" in stype:
-                for raw, u in _jsonld_hits(body, base):
-                    self.add(u, "json-ld", base, page=page_url, code=raw, el=sc)
-            for _, raw, u in _script_hits(body, base):
-                self.add(u, "script", base, page=page_url, code=raw, el=sc)
-
-        # ไฟล์ CSS / JS ภายนอก
-        assets = []
-        for lk in soup.find_all("link", href=True):
-            rel = " ".join(lk.get("rel") or []).lower()
-            if "stylesheet" in rel:
-                assets.append(("css", urljoin(base, lk["href"])))
-        for sc in soup.find_all("script", src=True):
-            assets.append(("js", urljoin(base, sc["src"])))
-
-        for kind, aurl in assets[:MAX_ASSETS]:
-            if not same_site(aurl, page_url) and kind == "js":
-                continue      # ข้ามสคริปต์ของบุคคลที่สาม (โฆษณา/สถิติ)
-            if progress:
-                progress("asset", f"อ่านไฟล์ {kind.upper()}: {filename_of(aurl)}")
-            text, furl, _ = self.get(aurl, referer=page_url)
-            if not text:
-                continue
-            self.use(text, kind)
-            if kind == "css":
-                self.stats["css"] += 1
-                for at, raw, u in _css_hits(text, furl):
-                    self.add(u, "css-file", furl, page=page_url, code=raw, at=at)
-                for imp in imports_from_css(text, furl)[:6]:
-                    itext, iurl, _ = self.get(imp, referer=page_url)
-                    if itext:
-                        self.stats["css"] += 1
-                        self.use(itext, "css")
-                        for at, raw, u in _css_hits(itext, iurl):
-                            self.add(u, "css-file", iurl, page=page_url, code=raw, at=at)
-            else:
-                self.stats["scripts"] += 1
-                for at, raw, u in _script_hits(text, furl):
-                    self.add(u, "js-file", furl, page=page_url, code=raw, at=at)
-
+        self._tags(soup, base, page_url)
+        if self.level >= 2:
+            self._hidden(soup, html, base, page_url)
+            self._read_files(soup, base, page_url, progress)
+        if self.level >= 3:
+            self._site_files(soup, base, page_url)
         return soup, base
 
-    # ---- ตรวจสอบลิงก์แบบขนาน
+    # ---- เปิดดูไฟล์จริง
+    def probe(self, url, page="", tries=2, until=None):
+        """เปิดดูหัวไฟล์ ถ้าปลายทางตอบไม่ไหวชั่วคราวให้ลองใหม่ ไม่รีบสรุปว่าเสีย"""
+        host, r = urlparse(url).netloc, {"ok": False, "status": 0, "bytes": None, "content_type": "", "late": True}
+        for i in range(tries + 1):
+            self.check()
+            if self._late[host] >= 4 or (until and time.monotonic() > until):
+                return r
+            if self._full[host] >= 3:            # ปลายทางขอให้หยุดก่อน ก็หยุด ไม่ขอซ้ำ
+                return dict(r, status=429, late=False)
+            if i:
+                time.sleep(.4 * i * i)
+            r = head_info(url, self.sess, referer=page or None)
+            if r.get("late"):
+                self._late[host] += 1
+            elif r.get("wait", 0) > 10:
+                self._full[host] += 1
+                return r
+            elif r["status"] not in BUSY:
+                return r
+        return r
+
     def verify_all(self, progress=None):
-        targets = [u for u in self.records if not u.startswith("data:")][:MAX_VERIFY]
+        order = sorted((u for u in self.records if not u.startswith("data:")),
+                       key=lambda u: bool(self.records[u].get("_weak")))       # ลิงก์ที่แน่ใจได้ตรวจก่อน
+        targets = order[:MAX_VERIFY]
         if not targets:
             return {}
-        done = [0]
-        info = {}
+        done, info = [0], {}
+        until = time.monotonic() + VERIFY_SECONDS.get(self.level, 45)
 
         def work(u):
-            self.check()
-            r = head_info(u, self.sess)
+            rec = self.records[u]
+            r = self.probe(u, rec.get("page"), tries=0 if rec.get("_weak") else 2, until=until)
             done[0] += 1
             if progress and done[0] % 5 == 0:
                 progress("checking", f"ตรวจสอบลิงก์ {done[0]}/{len(targets)}")
             return u, r
 
+        def picture(r):
+            """เป็นรูปจริง และไม่ใช่รูปติดตามหรือรูปเว้นที่ซึ่งมีขนาดไม่เกินสองจุด"""
+            w, h = r.get("width") or 0, r.get("height") or 0
+            return r["ok"] and not (w and h and w <= 2 and h <= 2)
+
         with ThreadPoolExecutor(max_workers=WORKERS) as ex:
             for u, r in ex.map(work, targets):
                 info[u] = r
+                if picture(r) and self.records[u].get("_weak"):
+                    self._confirm(self.records[u])
         self.stats["checked"] = len(targets)
 
-        if self.level >= 3:
-            for u, r in info.items():
-                if not r.get("ok"):
-                    self.records.pop(u, None)
-                    self.stats["removed"] += 1
+        # ทั้งเว็บตอบเป็นหน้าเว็บแทนรูปทุกใบ แปลว่าเซิร์ฟเวอร์เราถูกกันไว้ ไม่ใช่รูปเสีย อย่าเพิ่งตัดออก
+        seen, walled = Counter(), Counter()
+        for u, r in info.items():
+            if not self.records[u].get("_weak"):
+                seen[urlparse(u).netloc] += 1
+                walled[urlparse(u).netloc] += r["status"] == 200 and r.get("kind") == "html"
+        walls = {h for h, n in walled.items() if n >= 4 and n == seen[h]} if self.level < 3 else set()
+
+        for u, r in info.items():
+            rec = self.records[u]
+            if picture(r):
+                if r.get("width") and r.get("height"):
+                    rec["width"], rec["height"] = str(r["width"]), str(r["height"])
+                if rec["ext"] == "-" and r.get("kind"):
+                    rec["ext"] = r["kind"]
+            elif rec.get("_weak"):
+                self.records.pop(u)
+            elif r["ok"] or (r.get("dead") and rec["host"] not in walls) or (
+                    self.level >= 3 and not r.get("late") and r["status"] not in BUSY):
+                self.records.pop(u)
+                self.stats["removed"] += 1
         return info
+
+    def finish(self):
+        """ทิ้งลิงก์ที่ยังเดาอยู่และพิสูจน์ไม่ได้ แล้วคืนรายการที่พร้อมส่งให้หน้าเว็บ"""
+        for u in [u for u, rec in self.records.items() if rec.get("_weak")]:
+            self.records.pop(u)
+        big = {}                     # ไฟล์ต้นฉบับขึ้นก่อนรูปย่อของมัน จะได้เห็นคู่กัน
+        for rec in self.records.values():
+            if "_from" in rec:
+                big.setdefault(rec.pop("_from"), []).append(rec)
+        moved = {id(r) for rows in big.values() for r in rows}
+        out = []
+        for u, rec in self.records.items():
+            if id(rec) not in moved:
+                out += big.pop(u, []) + [rec]
+        return out + [r for rows in big.values() for r in rows]
 
     # ---- สืบค้นไฟล์ต้นฉบับความละเอียดสูง
     def upgrade_originals(self, info, progress=None):
-        pairs = []
-        for u, rec in list(self.records.items()):
-            if u.startswith("data:"):
-                continue
-            for cand in original_candidates(u):
-                if cand not in self.records:
-                    pairs.append((u, cand))
-        pairs = pairs[:180]
-        if not pairs:
+        groups = OrderedDict()       # รูปเดียวกันหลายขนาดมักชี้ไปต้นฉบับเดียวกัน รวมไว้ถามครั้งเดียว
+        for u, rec in self.records.items():
+            cands = [] if rec.get("_weak") else original_candidates(u)
+            if cands:
+                groups.setdefault(cands[0], (cands, []))[1].append(u)
+        jobs = list(groups.values())[:MAX_ORIGINALS]
+        if not jobs:
             return info
         if progress:
-            progress("original", f"สืบค้นไฟล์ต้นฉบับ {len(pairs)} รายการ")
+            progress("original", f"สืบค้นไฟล์ต้นฉบับ {len(jobs)} รายการ")
+        until = time.monotonic() + ORIGINAL_SECONDS
 
-        def work(pair):
-            self.check()
-            src, cand = pair
-            return src, cand, head_info(cand, self.sess)
+        def size(r):
+            return (r.get("width") or 0) * (r.get("height") or 0), r.get("bytes") or 0
+
+        def better(new, old):
+            """ดูจำนวนจุดภาพก่อน ไฟล์หนักกว่าแต่ภาพเล็กกว่าไม่ใช่ต้นฉบับ"""
+            (na, nb), (oa, ob) = size(new), size(old)
+            if na and oa and not oa * .97 < na < oa * 1.03:
+                return na > oa
+            return nb > ob * 1.05 or not ob
+
+        def work(job):
+            cands, members = job
+            top = max(members, key=lambda u: size(info.get(u) or {}))
+            now = info.get(top) or {}
+            for c in cands:
+                if c in self.records:
+                    r = info.get(c) or {}
+                    now = r if better(r, now) else now
+                    continue
+                r = self.probe(c, self.records[top].get("page"), tries=0, until=until)
+                if r["ok"] and r.get("kind") not in ("svg", "ico") and better(r, now):
+                    return top, c, r
+            return top, "", None
 
         with ThreadPoolExecutor(max_workers=WORKERS) as ex:
-            for src, cand, r in ex.map(work, pairs):
-                if not r.get("ok"):
-                    continue
-                base_bytes = (info.get(src) or {}).get("bytes")
-                cand_bytes = r.get("bytes")
-                better = (base_bytes is None or cand_bytes is None
-                          or cand_bytes > base_bytes * 1.05)
-                if not better:
-                    continue
-                old = self.records.get(src)
-                if not old or cand in self.records:
-                    continue
-                self.records[cand] = {
-                    **old, "url": cand, "source": "original",
-                    "filename": filename_of(cand), "ext": guess_ext(cand) or "-",
-                    "width": "", "height": "", "host": urlparse(cand).netloc,
-                }
-                info[cand] = r
-                self.stats["originals"] += 1
+            found = [x for x in ex.map(work, jobs) if x[1]]
+        # ที่อยู่คนละอันแต่ได้ไฟล์เหมือนกันเป๊ะหลายครั้ง แปลว่าเว็บตอบรูปสำรองให้ทุกที่อยู่ที่ไม่มีจริง
+        same = Counter((r.get("bytes"),) + size(r) for _, _, r in found if r.get("bytes"))
+        for top, cand, r in found:
+            if same[(r.get("bytes"),) + size(r)] >= 3 or cand in self.records:
+                continue
+            self.records[cand] = {
+                **self.records[top], "url": cand, "source": "original", "srcset": "",
+                "filename": filename_of(cand), "ext": guess_ext(cand) or r.get("kind") or "-",
+                "width": str(r.get("width") or ""), "height": str(r.get("height") or ""),
+                "host": urlparse(cand).netloc, "_from": top,
+            }
+            info[cand] = r
+            self.stats["originals"] += 1
         return info
 
 
@@ -857,16 +1034,24 @@ def _run(url, put, stop, trace, level=2, include_data_uri=False, follow_pages=Fa
 
     # กรณีผู้ใช้ใส่ที่อยู่ไฟล์รูปโดยตรง
     if html is None:
+        info = {final_url: head_info(final_url, sc.sess)}
+        if not info[final_url]["ok"] and "image/" not in ctype:
+            raise ScrapeError("ลิงก์นี้ไม่ใช่หน้าเว็บหรือไฟล์รูปภาพ")
         rec = {
             "url": final_url, "source": "direct", "alt": "",
             "filename": filename_of(final_url), "ext": guess_ext(final_url) or "-",
             "width": "", "height": "", "srcset": "",
             "host": urlparse(final_url).netloc, "page": final_url,
         }
-        info = {final_url: head_info(final_url, sc.sess)}
+        for k in ("width", "height"):
+            rec[k] = str(info[final_url].get(k) or "")
+        sc.records[final_url] = rec
+        if sc.find_originals:
+            progress("original", "สืบค้นไฟล์ต้นฉบับความละเอียดสูง")
+            info = sc.upgrade_originals(info, progress=progress)
         put("result", {
             "page_url": final_url, "page_title": filename_of(final_url),
-            "images": [rec], "info": info, "stats": sc.stats, "level": level,
+            "images": sc.finish(), "info": info, "stats": sc.stats, "level": level,
             "elapsed": round(time.monotonic() - sc.t0, 2),
         })
         return
@@ -886,14 +1071,19 @@ def _run(url, put, stop, trace, level=2, include_data_uri=False, follow_pages=Fa
             phtml, pbase = page_html[purl]
         else:
             progress("page", f"อ่านหน้า: {purl[:90]}")
-            phtml, pbase, _ = sc.get(purl, referer=final_url)
-            if not phtml:
-                continue
+            room = min(4, page_limit - len(pages_done) + 1)
+            batch = [purl] + [u for u in todo if u not in page_html and u not in pages_done][:room - 1]
+            for u, text, got, _ in sc.get_many(batch, final_url, timeout=TIMEOUT):
+                page_html[u] = (text, got)
+            phtml, pbase = page_html[purl]
+        page_html[purl] = None              # อ่านแล้วไม่ต้องเก็บไว้ หน้าใหญ่ ๆ กินหน่วยความจำ
+        if not phtml:
+            continue
 
         progress("parse", f"วิเคราะห์โครงสร้างหน้า ({len(pages_done)})")
         soup, pbase = sc.scan_html(phtml, pbase, purl, progress=progress)
         sc.stats["pages"] += 1
-        progress("found", f"พบลิงก์รูปภาพแล้ว {len(sc.records)} รายการ")
+        progress("found", f"พบลิงก์รูปภาพแล้ว {sc.sure} รายการ")
 
         if sc.level >= 3:
             # iframe ในโดเมนเดียวกัน
@@ -904,18 +1094,21 @@ def _run(url, put, stop, trace, level=2, include_data_uri=False, follow_pages=Fa
                     todo.append(fsrc)
             # หน้าย่อยในโดเมนเดียวกัน
             if sc.follow_pages:
+                links = OrderedDict()
                 for a in soup.find_all("a", href=True):
                     nxt = urljoin(pbase, a["href"]).split("#")[0]
-                    if (same_site(nxt, final_url) and nxt not in pages_done
-                            and not looks_like_image(nxt) and nxt not in todo):
-                        todo.append(nxt)
+                    if (same_site(nxt, final_url) and nxt not in pages_done and nxt not in todo
+                            and not looks_like_image(nxt) and could_be_image(nxt + "x" * nxt.endswith("/"))
+                            and not _SKIP_PAGE.search(nxt)):
+                        links.setdefault(nxt, " ".join(a.get("rel") or []).lower())
+                todo.extend(rank_pages(links.items(), final_url))
 
         if not title:
             t = soup.title.get_text(strip=True) if soup.title else ""
             title = t or urlparse(final_url).netloc
 
     info = {}
-    if verify or sc.level >= 3:
+    if sc.proving:
         progress("verify", f"ตรวจสอบลิงก์ {min(len(sc.records), MAX_VERIFY)} รายการ")
         info = sc.verify_all(progress=progress)
 
@@ -926,7 +1119,7 @@ def _run(url, put, stop, trace, level=2, include_data_uri=False, follow_pages=Fa
     put("result", {
         "page_url": final_url,
         "page_title": title or urlparse(final_url).netloc,
-        "images": list(sc.records.values()),
+        "images": sc.finish(),
         "info": info,
         "stats": sc.stats,
         "level": level,

@@ -7,6 +7,7 @@ app.py — เว็บเซิร์ฟเวอร์
 import io
 import json
 import os
+import re
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
@@ -16,12 +17,23 @@ from flask import Flask, jsonify, render_template, request, Response, send_file
 import auth
 import render
 import security
+from imagelinks import guess_ext, sniff
 from scraper import (
     _ascii_url,
     ScrapeError, scan, scan_iter, head_info, filename_of, USER_AGENT,
 )
 
 app = Flask(__name__)
+
+
+def _save_name(url, data, fallback="image"):
+    """ชื่อไฟล์ตอนบันทึก ลิงก์จำนวนมากไม่มีนามสกุล ดูชนิดจากเนื้อไฟล์แทน ไม่อย่างนั้นเปิดในเครื่องไม่ได้"""
+    name = filename_of(url) or fallback
+    if not guess_ext(url) or "." not in name:
+        name = re.sub(r'[\\/:*?"<>|]+', "_", name)[:120] + "." + (sniff(data[:4096])[0] or "jpg")
+    return name
+
+
 try:
     app.json.ensure_ascii = False
 except AttributeError:
@@ -154,7 +166,7 @@ def api_download():
         return "", 502
     return send_file(io.BytesIO(r.content),
                      mimetype=r.headers.get("Content-Type", "application/octet-stream"),
-                     as_attachment=True, download_name=filename_of(url) or "image")
+                     as_attachment=True, download_name=_save_name(url, r.content))
 
 
 @app.post("/api/download-zip")
@@ -182,9 +194,7 @@ def api_download_zip():
         for i, (u, content) in enumerate(fetched, 1):
             if content is None:
                 continue
-            name = filename_of(u) or f"image_{i}"
-            if "." not in name:
-                name += ".jpg"
+            name = _save_name(u, content, f"image_{i}")
             base, ext = os.path.splitext(name)
             n, final = 1, name
             while final in used:

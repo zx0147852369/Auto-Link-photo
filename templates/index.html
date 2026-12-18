@@ -80,7 +80,7 @@
   .dt{display:flex;align-items:center;gap:9px;font-weight:600;font-size:14px;color:var(--ink);}
   .dot{width:17px;height:17px;border-radius:50%;flex:none;
        border:2px solid #b8c6dc;background:#fff;transition:border-color .15s, background .15s;}
-  .dd{font-size:12.5px;color:var(--ink-3);margin-top:3px;line-height:1.45;padding-left:26px;}
+  .dd{display:block;font-size:12.5px;color:var(--ink-3);margin-top:3px;line-height:1.55;padding-left:26px;}
   .depth label:has(input:checked){border-color:rgba(29,95,209,.45);background:rgba(232,241,255,.92);
     box-shadow:0 0 0 3px rgba(29,95,209,.08);}
   .depth label:has(input:checked) .dot{border-color:var(--blue);
@@ -150,6 +150,7 @@
   .prog.fail .pdot{background:var(--red);box-shadow:0 0 0 4px rgba(194,54,43,.14);}
   .prog.done .lvtog:not([hidden]){display:inline-block;}
   .prog.done .live{display:none;}
+  .prog.done .pnum{display:none;}          /* บรรทัดสรุปบอกจำนวนสุดท้ายแล้ว */
   .prog.done.open .live:not([hidden]){display:block;}
 
   /* ================= หน้าต่างโค้ดสด =================
@@ -377,17 +378,17 @@
         <label>
           <input type="radio" name="lv" value="1">
           <span class="dt"><span class="dot"></span>เร็ว</span>
-          <span class="dd">ค้นหารูปที่แสดงอยู่ในหน้าเท่านั้น</span>
+          <span class="dd">เก็บทุกรูปที่แสดงบนหน้า รวมรูปพื้นหลังและรูปที่โหลดทีหลัง</span>
         </label>
         <label>
           <input type="radio" name="lv" value="2" checked>
           <span class="dt"><span class="dot"></span>ปกติ · แนะนำ</span>
-          <span class="dd">ค้นหารูปที่ซ่อนอยู่ในโค้ดของหน้าด้วย</span>
+          <span class="dd">เพิ่มรูปที่ซ่อนอยู่ในโค้ดและไฟล์ของหน้า พร้อมถอดรหัสลิงก์ให้</span>
         </label>
         <label>
           <input type="radio" name="lv" value="3">
           <span class="dt"><span class="dot"></span>ละเอียดสูงสุด</span>
-          <span class="dd">ค้นหาทุกซอกทุกมุม พร้อมหาไฟล์ต้นฉบับความคมชัดสูง</span>
+          <span class="dd">ค้นหาทุกซอกทุกมุม และหาไฟล์ต้นฉบับโดยเทียบขนาดภาพจริง</span>
         </label>
       </div>
     </section>
@@ -513,7 +514,7 @@
     meta:"ข้อมูลหน้า", icon:"ไอคอน", css:"สไตล์", "css-file":"ไฟล์สไตล์",
     script:"สคริปต์", "js-file":"ไฟล์สคริปต์", "json-ld":"ข้อมูลโครงสร้าง",
     noscript:"เนื้อหาสำรอง", "data-attr":"ข้อมูลแฝง", svg:"เวกเตอร์",
-    link:"ลิงก์ไฟล์", original:"ต้นฉบับคมชัด", direct:"ไฟล์โดยตรง",
+    link:"ลิงก์ไฟล์", original:"ต้นฉบับคมชัด", decoded:"ถอดรหัสลิงก์", direct:"ไฟล์โดยตรง",
     iframe:"เฟรมย่อย", video:"วิดีโอ", object:"อ็อบเจกต์", embed:"ฝัง", input:"อินพุต"
   };
 
@@ -669,7 +670,7 @@
                  ["ปริมาณข้อมูลรวม",known?bytes(sum):"—",false],
                  ["ไฟล์ต้นฉบับที่พบเพิ่ม",st.originals||0,(st.originals||0)>0],
                  ["หน้าที่ค้นหา",st.pages||1,false],
-                 ["ลิงก์เสียที่ตัดออก",st.removed||0,false]];
+                 ["ลิงก์ใช้ไม่ได้ที่ตัดออก",st.removed||0,false]];
     $("#stats").innerHTML=cells.map(([l,v,k])=>
       `<div class="glass stat${k?" key":""}"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("");
   }
