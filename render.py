@@ -823,7 +823,8 @@ def api_panel(res):
     cells = [("เส้น API", st.get("endpoints"), False),
              ("คีย์ที่ควรเป็นความลับ", st.get("risky"), bool(risky)),
              ("คีย์สาธารณะ", st.get("public"), False),
-             ("ไฟล์ที่อ่าน", res.get("files"), False)]
+             ("หน้าที่ตรวจ", st.get("pages"), False),
+             ("ไฟล์ที่อ่าน", st.get("files"), False)]
     parts.append('<div class="apistat">')
     for lab, val, key in cells:
         parts.append('<div class="glass stat%s"><b>%s</b><span>%s</span></div>'

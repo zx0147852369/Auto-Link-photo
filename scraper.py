@@ -993,7 +993,7 @@ def scan_iter(url, level=2, include_data_uri=False, follow_pages=False,
     def work():
         try:
             if find == "api":
-                _run_api(url, put, stop, trace, level=level)
+                _run_api(url, put, stop, trace, level=level, follow_pages=follow_pages)
             else:
                 _run(url, put, stop, trace, level=level, include_data_uri=include_data_uri,
                      follow_pages=follow_pages, find_originals=find_originals, verify=verify)
@@ -1131,13 +1131,17 @@ def _run(url, put, stop, trace, level=2, include_data_uri=False, follow_pages=Fa
 
 
 API_TRACE_MAX = 250          # บรรทัดที่ขึ้นหน้าต่างโค้ดสดสูงสุด ที่เหลือยังอยู่ครบในผลลัพธ์
+API_FOLLOW_AUTO = 5          # ตามเข้าไปดูหน้าอื่นในเว็บเดียวกันเองเท่านี้ แม้ไม่ติ๊กตัวเลือก
+API_FOLLOW_MORE = 15         # ถ้าติ๊ก "ค้นหาหน้าอื่น" ตามได้ถึงเท่านี้
+API_SECONDS = 35             # งบเวลารวมของการตามหน้า ครบแล้วสรุปผลด้วยที่มีอยู่
 
 
-def _run_api(url, put, stop, trace, level=3):
-    """ค้นหา 'เส้น API' และคีย์/ความลับที่หลุดอยู่ในโค้ดฝั่งหน้าเว็บของหน้าหนึ่ง
+def _run_api(url, put, stop, trace, level=3, follow_pages=False):
+    """ค้นหา 'เส้น API' และคีย์/ความลับที่หลุดอยู่ในโค้ดฝั่งหน้าเว็บ
 
     อ่านเฉพาะเนื้อหาที่เว็บส่งให้ทุกคนอยู่แล้ว (HTML และไฟล์ JS/CSS ของหน้า)
     ไม่ฝ่าการป้องกันใด ๆ ค่าคีย์จริงถูกปิดบังที่ apifind ไม่หลุดออกไปหน้าเว็บ
+    ตามเข้าไปดูหน้าอื่นในเว็บเดียวกันเองสองสามหน้า จะได้เห็นเส้น API มากกว่าหน้าแรกหน้าเดียว
     """
     import apifind
 
@@ -1147,9 +1151,10 @@ def _run_api(url, put, stop, trace, level=3):
     def progress(stage, text):
         put("progress", {"stage": stage, "text": text})
 
-    found, sent = [], [0]
+    found, sent, nfiles = [], [0], [0]
 
     def feed(text, source, lang=None):
+        nfiles[0] += 1
         for f in apifind.scan_text(text, source, lang):
             found.append(f)
             if trace:
@@ -1163,6 +1168,7 @@ def _run_api(url, put, stop, trace, level=3):
     progress("connect", "กำลังเชื่อมต่อปลายทาง")
     html, final_url, ctype = sc.get(url, raise_on_error=True)
 
+    pages = 0
     title = urlparse(final_url).netloc
     if html is None:
         # ผู้ใช้ใส่ลิงก์ไฟล์โดยตรง ถ้าเป็นไฟล์ข้อความ (เช่น .js) ก็อ่านได้
@@ -1172,31 +1178,64 @@ def _run_api(url, put, stop, trace, level=3):
         final_url = furl or final_url
         progress("parse", "อ่านไฟล์")
         feed(text, final_url)
+        pages = 1
     else:
-        progress("parse", "อ่านโครงสร้างหน้า")
-        soup = BeautifulSoup(html, "html.parser")
-        base = final_url
-        bt = soup.find("base", href=True)
-        if bt:
-            base = urljoin(base, bt["href"].strip())
-        if soup.title:
-            title = soup.title.get_text(strip=True) or title
-        feed(html, final_url, "html")
+        budget = API_FOLLOW_MORE if follow_pages else API_FOLLOW_AUTO
+        until = time.monotonic() + API_SECONDS
+        read_files = set()
+        pages_done, todo = set(), [final_url]
+        page_html = {final_url: (html, final_url)}
 
-        jobs = sc._file_list(soup, base, final_url)      # [(kind, url)] ไฟล์ JS/CSS ของหน้า
-        kinds = {u: k for k, u in jobs}
-        urls = [u for _, u in jobs]
-        done = 0
-        for u, text, furl, _ in sc.get_many(urls, final_url):
-            sc.check()
-            done += 1
-            kind = kinds.get(u, "js")
-            progress("asset", "อ่านไฟล์ %s (%d/%d)" % (kind.upper(), done, len(urls)))
-            if text and not text.lstrip()[:15].lower().startswith(("<!doctype", "<html")):
-                feed(text, furl or u, "css" if kind == "css" else "js")
+        while todo and pages < budget and time.monotonic() < until:
+            purl = todo.pop(0)
+            if purl in pages_done:
+                continue
+            pages_done.add(purl)
+            if purl in page_html:
+                phtml, pbase = page_html.pop(purl)
+            else:
+                progress("page", f"อ่านหน้า: {purl[:80]}")
+                got = list(sc.get_many([purl], final_url))
+                phtml, pbase = (got[0][1], got[0][2] or purl) if got else (None, purl)
+            if not phtml:
+                continue
+            pages += 1
+            soup = BeautifulSoup(phtml, "html.parser")
+            base = pbase
+            bt = soup.find("base", href=True)
+            if bt:
+                base = urljoin(base, bt["href"].strip())
+            if pages == 1 and soup.title:
+                title = soup.title.get_text(strip=True) or title
+            progress("parse", f"อ่านโครงสร้างหน้า ({pages})")
+            feed(phtml, pbase, "html")
+
+            jobs = sc._file_list(soup, base, purl)      # ไฟล์ JS/CSS ของหน้า (อ่านซ้ำไฟล์เดิมไม่ต้อง)
+            kinds = {u: k for k, u in jobs}
+            new = [u for _, u in jobs if u not in read_files]
+            read_files.update(new)
+            done = 0
+            for u, text, furl, _ in sc.get_many(new, purl):
+                sc.check()
+                done += 1
+                kind = kinds.get(u, "js")
+                progress("asset", "อ่านไฟล์ %s (%d/%d)" % (kind.upper(), done, len(new)))
+                if text and not text.lstrip()[:15].lower().startswith(("<!doctype", "<html")):
+                    feed(text, furl or u, "css" if kind == "css" else "js")
+
+            if pages < budget:                          # เก็บหน้าในเว็บเดียวกันไว้ตามต่อเอง
+                links = OrderedDict()
+                for a in soup.find_all("a", href=True):
+                    nxt = urljoin(base, a["href"]).split("#")[0]
+                    if (same_site(nxt, final_url) and nxt not in pages_done and nxt not in todo
+                            and not looks_like_image(nxt) and not _SKIP_PAGE.search(nxt)):
+                        links.setdefault(nxt, " ".join(a.get("rel") or []).lower())
+                todo.extend(rank_pages(links.items(), final_url))
 
     progress("verify", "สรุปผลการตรวจ")
     data = apifind.collect(found)
+    data["stats"]["pages"] = pages
+    data["stats"]["files"] = nfiles[0]
     put("result", {
         "mode": "api",
         "page_url": final_url,
@@ -1204,7 +1243,6 @@ def _run_api(url, put, stop, trace, level=3):
         "secrets": data["secrets"],
         "endpoints": data["endpoints"],
         "stats": data["stats"],
-        "files": sent[0],
         "elapsed": round(time.monotonic() - sc.t0, 2),
     })
 

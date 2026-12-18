@@ -68,6 +68,19 @@ _SECRETS = [
     ("JSON Web Token (JWT)",
      r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b",
      "med", "โทเคน JWT อาจเป็นโทเคนเข้าถึงหรือเซสชัน", 10),
+    ("Telegram Bot Token", r"\b\d{8,10}:AA[A-Za-z0-9_-]{32,}\b",
+     "high", "โทเคนบอต Telegram", 6),
+    ("Discord Webhook",
+     r"https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d{17,20}/[A-Za-z0-9_-]{60,}",
+     "high", "ที่อยู่ Discord webhook ส่งข้อความได้", 40),
+    ("Google OAuth Refresh Token", r"\b1//0[A-Za-z0-9_-]{30,}\b",
+     "high", "โทเคนรีเฟรช OAuth ของ Google", 4),
+    ("npm Token", r"\bnpm_[A-Za-z0-9]{36}\b",
+     "high", "โทเคนเผยแพร่แพ็กเกจ npm", 4),
+    ("Facebook Access Token", r"\bEAA[A-Za-z0-9]{40,}\b",
+     "high", "โทเคนเข้าถึง Facebook", 3),
+    ("รหัสผ่านฝังในที่อยู่", r"(?i)\bhttps?://[a-z0-9._%+-]{1,40}:[^/@\s:'\"]{3,40}@",
+     "high", "ชื่อผู้ใช้และรหัสผ่านฝังมากับที่อยู่ URL", 10),
     # ---- ปกติเปิดเผยได้ แต่ควรจำกัดโดเมน/สิทธิ์ ----
     ("Google API Key", r"\bAIza[0-9A-Za-z_-]{35}\b",
      "info", "คีย์ฝั่งหน้าเว็บ (เช่น Maps/Firebase) ควรจำกัดโดเมนผู้เรียก", 4),
@@ -126,12 +139,38 @@ def mask(value, keep=4):
 # คำที่บ่งบอกว่าเป็นเส้น API ไม่ใช่หน้าเว็บหรือไฟล์ทั่วไป
 _API_HINT = re.compile(
     r"(?i)(?:^|[./])api(?:[./]|$)|/graphql|/gql\b|/v[0-9]{1,3}/|/rest/|/wp-json/"
-    r"|/oauth|/\.netlify/functions/|/api\b|\.json($|\?)|/jsonrpc|/rpc\b")
+    r"|/oauth|/\.netlify/functions/|/api\b|\.json($|\?)|/jsonrpc|/rpc\b"
+    r"|admin-ajax|rest_route|/feed/?($|\?)|\.rss\b|/oembed|\.php($|\?)|/ajax/")
 
 _ABS_URL = re.compile(r"""(?P<q>['"`])((?:https?:)?//[^\s'"`<>()\\]{3,300})(?P=q)""")
 _REL_PATH = re.compile(
     r"""['"`(](/(?:api|graphql|gql|rest|oauth|v[0-9]{1,3}|wp-json|jsonrpc|rpc)"""
     r"""(?:/[^\s'"`<>()\\]{0,200})?)['"`)]""")
+
+# จุดที่โค้ดเรียกใช้เครือข่ายจริง ไม่ว่าที่อยู่จะมีคำว่า api หรือไม่ก็ตาม
+# fetch, axios, jQuery ($.ajax/$.get/$.post/$.getJSON/.load), EventSource, WebSocket, sendBeacon
+_CALL = re.compile(
+    r"(?:\bfetch|\bEventSource|\bWebSocket|\bnavigator\.sendBeacon|\bsendBeacon"
+    r"|\baxios(?:\.(?:get|post|put|delete|patch|request))?"
+    r"|\$(?:\.ajax|\.get|\.post|\.getJSON|\.load)"
+    r"|\.(?:getJSON|ajax|load))"
+    r"\s*\(\s*(?:\{[^{}]{0,200}?\b(?:url|uri)\s*:\s*)?(?P<q>['\"])(?P<u>[^'\"]{1,300})(?P=q)",
+    re.I)
+# XMLHttpRequest: .open("GET", url)
+_XHR_OPEN = re.compile(
+    r"\.open\s*\(\s*(['\"])(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\1\s*,\s*"
+    r"(?P<q>['\"])(?P<u>[^'\"]{1,300})(?P=q)", re.I)
+# ที่อยู่ที่ตั้งไว้ในตัวแปรของการตั้งค่า
+_CONFIG = re.compile(
+    r"(?i)\b(?:url|uri|endpoint|api|apiurl|baseurl|base_url|ajaxurl|ajax_url|action)"
+    r"\s*[:=]\s*(?P<q>['\"])(?P<u>[^'\"\s]{1,300})(?P=q)")
+# ปลายทางที่ฟอร์มส่งไป และลิงก์ชนิดฟีด/บริการ (เจอในหน้า HTML)
+_FORM = re.compile(r"(?i)<form\b[^>]{0,500}?\baction\s*=\s*(?P<q>['\"])(?P<u>[^'\"]{1,300})(?P=q)")
+_FEED = re.compile(
+    r"""(?i)\bhref\s*=\s*(['\"])([^'\"]*?(?:/feed/?|/rss|\.rss|/atom|/wp-json[^'"]*"""
+    r"""|/oembed[^'"]*|admin-ajax\.php[^'"]*|\?rest_route=[^'"]*|sitemap[^'"]*\.xml)[^'"]*)\1""")
+
+_SCAN_CAP = 6000          # จับต่อหนึ่งรูปแบบในข้อความเดียวไม่เกินเท่านี้ กันหน้าที่สร้างมากวน
 
 
 def _clip(u):
@@ -146,24 +185,61 @@ def _is_asset(u):
         r"mp4|webm|m3u8|pdf|zip|wasm)(?:$|\?)", u))
 
 
+def _looks_endpoint(v):
+    """ค่าที่จับจากจุดเรียกใช้/การตั้งค่า เก็บเฉพาะที่หน้าตาเป็นที่อยู่จริง ไม่ใช่คำหรือตัวแปร"""
+    v = v.strip()
+    if len(v) < 2 or len(v) > 300 or " " in v or "\t" in v:
+        return False
+    if v[0] in "#{<":
+        return False
+    if re.match(r"(?i)(?:data|mailto|tel|javascript|blob|about):", v):
+        return False
+    if re.match(r"(?i)(?:https?|wss?)://", v):
+        return True
+    if v.startswith(("//", "/", "./", "../", "?")):
+        return len(v) > 1
+    return "/" in v and "://" not in v and bool(re.search(r"[A-Za-z]", v))
+
+
 def endpoints(text, source=""):
-    """คืนรายชื่อเส้น API ที่พบในข้อความ แต่ละตัวมีที่อยู่ ชนิด (ในเว็บ/ภายนอก) และตำแหน่งในโค้ด"""
+    """คืนรายชื่อเส้น API ที่พบในข้อความ รวมจุดที่โค้ดเรียกใช้จริง ฟอร์ม และลิงก์ฟีด"""
     host = urlparse(source).netloc
-    for pat, rel in ((_ABS_URL, False), (_REL_PATH, True)):
-        n = 0
-        for m in pat.finditer(text):
-            if n >= PER_PATTERN:
+    seen, out = set(), []
+
+    def add(val, a, b, hint=False):
+        val = val.strip()
+        if val.startswith("//"):
+            val = "https:" + val
+        if not val or (not hint and not _looks_endpoint(val)) or _is_asset(val):
+            return
+        key = _clip(val)
+        if key in seen or len(out) >= MAX_ENDPOINTS * 2:
+            return
+        seen.add(key)
+        ext = bool(host) and bool(re.match(r"(?i)(?:https?|wss?)://", val)) and urlparse(val).netloc not in ("", host)
+        out.append({"value": val, "external": ext, "at": a, "end": b})
+
+    passes = [(_ABS_URL, "u2", True), (_REL_PATH, "u1", False),
+              (_CALL, "u", False), (_XHR_OPEN, "u", False),
+              (_CONFIG, "u", False), (_FORM, "u", False), (_FEED, "u2", False)]
+    for pat, grp, is_abs in passes:
+        for i, m in enumerate(pat.finditer(text)):
+            if i >= _SCAN_CAP or len(out) >= MAX_ENDPOINTS * 2:
                 break
-            g = 1 if rel else 2
-            raw = m.group(g)
-            url = raw if rel else (("https:" + raw) if raw.startswith("//") else raw)
-            if _is_asset(url):
-                continue
-            if not rel and not _API_HINT.search(url):
-                continue
-            n += 1
-            ext = not rel and bool(host) and urlparse(url).netloc not in ("", host)
-            yield {"value": url, "external": ext, "at": m.start(g), "end": m.end(g)}
+            if grp == "u2":
+                raw, (a, b) = m.group(2), m.span(2)
+            elif grp == "u1":
+                raw, (a, b) = m.group(1), m.span(1)
+            else:
+                raw, (a, b) = m.group("u"), m.span("u")
+            if is_abs:
+                url = ("https:" + raw) if raw.startswith("//") else raw
+                if not _API_HINT.search(url):
+                    continue
+                add(url, a, b, hint=True)
+            else:
+                add(raw, a, b, hint=(pat is _REL_PATH))
+    return out
 
 
 # ======================================================================
