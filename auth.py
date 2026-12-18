@@ -116,12 +116,35 @@ def current_user():
     return session.get("user")
 
 
+def login_enabled():
+    """
+    ระบบเข้าสู่ระบบ/สมัครสมาชิกปิดไว้ก่อน ทุกคนเข้าหน้าค้นหารูปได้ทันที
+    จะเปิดกลับให้ตั้งตัวแปรสภาพแวดล้อม REQUIRE_LOGIN=1 (เช่นในหน้า Variables ของ Railway)
+    """
+    return os.environ.get("REQUIRE_LOGIN", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def install(app):
     """ผูกระบบเข้าสู่ระบบเข้ากับแอป"""
     cfg = load_config()
     app.secret_key = cfg["secret_key"]
     app.permanent_session_lifetime = 60 * 60 * 24 * int(cfg.get("session_days", 14))
     app.config["APP_CONFIG"] = cfg
+
+    @app.context_processor
+    def _inject_user():
+        # หน้าเว็บทุกหน้าที่มีฟอร์มต้องแนบโทเคนกำกับไปด้วย
+        # จึงส่งตัวสร้างโทเคนเข้าไปให้เทมเพลตเรียกใช้ได้เอง
+        return {"user": current_user(), "csrf_token": security.csrf_token}
+
+    if not login_enabled():
+        # ปิดหน้าเข้าสู่ระบบและสมัครสมาชิก · ลิงก์เก่าที่ผู้ใช้บันทึกไว้พากลับหน้าแรกแทนที่จะขึ้น 404
+        def _to_home():
+            return redirect("/")
+        for path in ("/login", "/register", "/register/verify", "/logout"):
+            app.add_url_rule(path, "auth_off", _to_home)
+        return
+
     app.register_blueprint(bp)
 
     @app.before_request
@@ -133,12 +156,6 @@ def install(app):
         if request.path.startswith("/api/"):
             return jsonify({"ok": False, "error": "กรุณาเข้าสู่ระบบก่อนใช้งาน"}), 401
         return redirect(url_for("auth.login", next=request.full_path.rstrip("?")))
-
-    @app.context_processor
-    def _inject_user():
-        # หน้าเว็บทุกหน้าที่มีฟอร์มต้องแนบโทเคนกำกับไปด้วย
-        # จึงส่งตัวสร้างโทเคนเข้าไปให้เทมเพลตเรียกใช้ได้เอง
-        return {"user": current_user(), "csrf_token": security.csrf_token}
 
 
 def _login_ok(profile, remember=True):

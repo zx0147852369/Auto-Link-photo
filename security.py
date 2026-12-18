@@ -133,6 +133,50 @@ def guard_response_chain(resp, allow_private: bool = False):
         check_url(r.url, allow_private=False)
 
 
+class BlockedConnection(OSError):
+    """ปลายทางเป็นหมายเลขในเครือข่ายภายใน
+    สืบทอดจาก OSError เพื่อให้ requests แปลงเป็น ConnectionError ซึ่งทุกจุดที่ดึงข้อมูลรับมืออยู่แล้ว"""
+
+
+def install_network_guard(allow_private=lambda: False):
+    """
+    ด่านเดียวกันสำหรับทุกคำขอที่เซิร์ฟเวอร์ยิงออกไปผ่าน requests/urllib3
+
+    ตรวจตอนเชื่อมต่อจริง จึงครอบคลุมทั้งลิงก์ที่ผู้ใช้กรอก รูปที่พบในหน้าเว็บ และทุกทอดของการ redirect
+    และเชื่อมต่อไปยังหมายเลขที่ตรวจผ่านแล้วเท่านั้น กันการสลับ DNS ระหว่างตรวจกับเชื่อมต่อ
+    allow_private: ฟังก์ชันที่คืน True เมื่อยอมให้เข้าเครือข่ายภายใน (ใช้ทดสอบกับเว็บในเครื่อง)
+    """
+    import urllib3.util.connection as conn
+
+    if getattr(conn.create_connection, "_network_guard", False):
+        return
+    original = conn.create_connection
+
+    def guarded(address, *args, **kwargs):
+        if allow_private():
+            return original(address, *args, **kwargs)
+        host, port = address[0], address[1]
+        host = host.strip("[]")
+        infos = socket.getaddrinfo(host, port, conn.allowed_gai_family(), socket.SOCK_STREAM)
+        ips = []
+        for info in infos:
+            ip = info[4][0]
+            if _ip_blocked(ip):
+                raise BlockedConnection(f"ไม่อนุญาตให้เข้าถึงเครื่องภายในเครือข่าย ({host})")
+            if ip not in ips:
+                ips.append(ip)
+        last = None
+        for ip in ips:
+            try:
+                return original((ip, port), *args, **kwargs)
+            except OSError as e:
+                last = e
+        raise last or OSError(f"เชื่อมต่อ {host} ไม่สำเร็จ")
+
+    guarded._network_guard = True
+    conn.create_connection = guarded
+
+
 # ------------------------------------------------------- ส่วนหัวความปลอดภัย
 
 def apply_headers(resp):

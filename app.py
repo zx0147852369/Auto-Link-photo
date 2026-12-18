@@ -14,6 +14,7 @@ import requests
 from flask import Flask, jsonify, render_template, request, Response, send_file
 
 import auth
+import security
 from scraper import (
     _ascii_url,
     ScrapeError, scan, scan_iter, head_info, filename_of, USER_AGENT,
@@ -25,7 +26,12 @@ try:
 except AttributeError:
     app.config["JSON_AS_ASCII"] = False
 
-auth.install(app)          # ระบบเข้าสู่ระบบ (Google + รหัสผ่าน)
+auth.install(app)          # ระบบเข้าสู่ระบบ (Google + รหัสผ่าน) · ปิดไว้ก่อน ดู auth.login_enabled()
+
+# หน้าค้นหาเปิดให้ทุกคนใช้โดยไม่ต้องเข้าสู่ระบบ เซิร์ฟเวอร์จึงต้องไม่ยอมไปดึงที่อยู่ในเครือข่ายภายใน
+# (เครื่องตัวเอง, เครือข่ายส่วนตัวของ Railway, ที่อยู่ข้อมูลเครื่องคลาวด์) ไม่ว่าจะมาทางไหน
+security.install_network_guard(
+    lambda: bool(app.config.get("APP_CONFIG", {}).get("allow_private_network")))
 
 
 def _bool(v, default=False):
