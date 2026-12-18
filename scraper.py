@@ -226,9 +226,15 @@ def decode_text(content: bytes, content_type: str = "") -> str:
     return content.decode("utf-8", errors="replace")
 
 
+def _ascii_url(u):
+    """ส่วนหัวคำขอส่งได้แค่อักขระละติน ลิงก์ที่มีอักษรอื่น (เช่น ā หรือภาษาไทย) ต้องเข้ารหัส %XX ก่อน
+    ไม่งั้นทั้งการค้นหาล้มเหลวเพราะรูปเดียว"""
+    return requests.utils.requote_uri(u)
+
+
 def fetch_text(sess, url, referer=None, raise_on_error=False):
     """คืน (ข้อความ, url สุดท้าย, content-type) — คืน None ถ้าไม่ใช่ข้อความ"""
-    headers = {"Referer": referer} if referer else {}
+    headers = {"Referer": _ascii_url(referer)} if referer else {}
     try:
         r = sess.get(url, timeout=TIMEOUT, allow_redirects=True,
                      stream=True, headers=headers)
@@ -266,10 +272,10 @@ def head_info(url, sess=None):
     s = sess or _session()
     try:
         r = s.head(url, timeout=12, allow_redirects=True,
-                   headers={"Referer": url})
+                   headers={"Referer": _ascii_url(url)})
         if r.status_code >= 400 or "Content-Length" not in r.headers:
             r = s.get(url, timeout=12, allow_redirects=True, stream=True,
-                      headers={"Referer": url, "Range": "bytes=0-0"})
+                      headers={"Referer": _ascii_url(url), "Range": "bytes=0-0"})
             r.close()
     except requests.exceptions.RequestException:
         return {"ok": False, "status": 0, "bytes": None, "content_type": ""}

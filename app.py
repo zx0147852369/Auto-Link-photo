@@ -15,6 +15,7 @@ from flask import Flask, jsonify, render_template, request, Response, send_file
 
 import auth
 from scraper import (
+    _ascii_url,
     ScrapeError, scan, scan_iter, head_info, filename_of, USER_AGENT,
 )
 
@@ -118,7 +119,7 @@ def api_proxy():
         return "", 400
     try:
         r = requests.get(url, timeout=15, stream=True,
-                         headers={"User-Agent": USER_AGENT, "Referer": url})
+                         headers={"User-Agent": USER_AGENT, "Referer": _ascii_url(url)})
     except requests.exceptions.RequestException:
         return "", 502
     return Response(r.iter_content(65536),
@@ -133,7 +134,7 @@ def api_download():
         return "", 400
     try:
         r = requests.get(url, timeout=30,
-                         headers={"User-Agent": USER_AGENT, "Referer": url})
+                         headers={"User-Agent": USER_AGENT, "Referer": _ascii_url(url)})
         r.raise_for_status()
     except requests.exceptions.RequestException:
         return "", 502
@@ -153,7 +154,7 @@ def api_download_zip():
     def grab(u):
         try:
             r = requests.get(u, timeout=25,
-                             headers={"User-Agent": USER_AGENT, "Referer": u})
+                             headers={"User-Agent": USER_AGENT, "Referer": _ascii_url(u)})
             r.raise_for_status()
             return u, r.content
         except requests.exceptions.RequestException:
