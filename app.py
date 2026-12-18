@@ -64,16 +64,17 @@ def api_scan_stream():
     def gen():
         def sse(event, data):
             return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+        # หน้าต่างโค้ดของการค้นหารอบนี้ ประกอบ HTML เสร็จจากที่นี่ หน้าเว็บแค่วางลงช่องที่บอก
+        view = render.TraceView()
         try:
             for kind, payload in scan_iter(url, trace=True, **opts):
                 if kind == "trace":
-                    # บรรทัดในหน้าต่างโค้ด ประกอบเป็น HTML เสร็จจากที่นี่ หน้าเว็บแค่วางต่อท้าย
-                    yield sse("trace", render.trace_event(payload))
+                    yield sse("trace", view.event(payload))
                 elif kind == "ping":
                     yield ": ping\n\n"
                 elif kind == "progress":
-                    note = render.trace_note(payload)
-                    yield sse("progress", dict(payload, html=note) if note else payload)
+                    note = view.note(payload)
+                    yield sse("progress", dict(payload, out=note) if note else payload)
                 elif kind == "result":
                     payload["ok"] = True
                     payload["count"] = len(payload["images"])

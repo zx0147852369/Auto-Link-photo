@@ -409,9 +409,12 @@ class _Doc:
     ใช้หาว่าลิงก์รูปที่พบอยู่บรรทัดไหน แล้วตัดเฉพาะช่วงนั้นไปแสดง
     """
 
-    def __init__(self, name, text):
+    def __init__(self, name, text, url="", lang="html", id=0):
         self.name = name
         self.text = text or ""
+        self.url = url or name
+        self.lang = lang         # html, css หรือ js ใช้เลือกสีของโค้ด
+        self.id = id             # หน้าเว็บใช้เลขนี้แยกว่าบรรทัดไหนเป็นของไฟล์ไหน
         self.told = False        # ส่งหัวไฟล์ไปที่หน้าต่างโค้ดแล้วหรือยัง
         self._nl = None
 
@@ -465,10 +468,23 @@ class _Doc:
         return {
             "t": _CONTROL.sub(" ", t[a:b]),
             "n": k + 1,
+            "col": pos - ls + 1,
             "hit": [pos - a, pos - a + show],
             "ca": a > ls and (a - ls > 256 or bool(t[ls:a].strip())),
             "cb": b < le,
         }
+
+
+def _row_lang(doc, source, el):
+    """ภาษาของบรรทัดที่พบ ใช้เลือกสีของโค้ด
+    สคริปต์และสไตล์ที่ฝังอยู่ในหน้าเว็บ เป็นโค้ดคนละภาษากับตัวหน้าเว็บ"""
+    if source == "json-ld":
+        return "json"
+    if source == "script":
+        return "js"
+    if source == "css" and getattr(el, "name", "") == "style":
+        return "css"
+    return doc.lang if doc is not None else "html"
 
 
 class _Stopped(Exception):
@@ -497,6 +513,7 @@ class Scanner:
         self.stop = stop
         self.t0 = time.monotonic()
         self._doc = None
+        self._docs = 0
         self._told_found = 0
 
     # ---- หน้าต่างโค้ด
@@ -509,9 +526,13 @@ class Scanner:
         if self.stop is not None and self.stop.is_set():
             raise _Stopped()
 
-    def use(self, name, text):
+    def use(self, name, text, url="", lang="html"):
         """เริ่มอ่านไฟล์ใหม่ ลิงก์ที่พบหลังจากนี้จะชี้บรรทัดในไฟล์นี้"""
-        self._doc = _Doc(name, text) if self.trace else None
+        if not self.trace:
+            self._doc = None
+            return
+        self._docs += 1
+        self._doc = _Doc(name, text, url, lang, self._docs)
 
     def get(self, url, referer=None, kind="page", raise_on_error=False):
         """ดึงข้อความหนึ่งไฟล์ แล้วรายงานผลลงหน้าต่างโค้ด"""
@@ -537,13 +558,15 @@ class Scanner:
         if doc is not None:
             if not doc.told:
                 doc.told = True
-                self._emit({"k": "doc", "name": doc.name,
-                            "lines": doc.line_count(), "bytes": len(doc.text)})
+                self._emit({"k": "doc", "id": doc.id, "name": doc.name, "url": doc.url[:500],
+                            "lang": doc.lang, "lines": doc.line_count(),
+                            "bytes": len(doc.text)})
             pos, size = doc.locate(code, el, at)
             if pos >= 0:
                 row = doc.peek(pos, size)
                 code = doc.text[pos:pos + size]      # ตามที่เขียนไว้จริงในไฟล์
-        self._emit({"k": "found", "row": row, "code": code[:300], "url": url[:500],
+        self._emit({"k": "found", "doc": doc.id if doc else 0, "lang": _row_lang(doc, source, el),
+                    "row": row, "code": code[:300], "url": url[:500],
                     "source": source, "count": len(self.records)})
 
     # ---- เก็บผลลัพธ์
@@ -596,7 +619,7 @@ class Scanner:
     def scan_html(self, html, base, page_url, progress=None):
         soup = BeautifulSoup(html, "html.parser")
         p = urlparse(page_url)
-        self.use(p.netloc + (p.path if p.path not in ("", "/") else ""), html)
+        self.use(p.netloc + (p.path if p.path not in ("", "/") else ""), html, page_url, "html")
         bt = soup.find("base", href=True)
         if bt:
             base = urljoin(base, bt["href"].strip())
@@ -712,7 +735,7 @@ class Scanner:
             text, furl, _ = self.get(aurl, referer=page_url, kind=kind)
             if not text:
                 continue
-            self.use(filename_of(furl), text)
+            self.use(filename_of(furl), text, furl, kind)
             if kind == "css":
                 self.stats["css"] += 1
                 for at, raw, u in _css_hits(text, furl):
@@ -721,7 +744,7 @@ class Scanner:
                     itext, iurl, _ = self.get(imp, referer=page_url, kind="css")
                     if itext:
                         self.stats["css"] += 1
-                        self.use(filename_of(iurl), itext)
+                        self.use(filename_of(iurl), itext, iurl, "css")
                         for at, raw, u in _css_hits(itext, iurl):
                             self.add(u, "css-file", iurl, page=page_url, code=raw, at=at)
             else:

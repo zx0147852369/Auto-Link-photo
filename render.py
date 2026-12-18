@@ -429,94 +429,482 @@ def _tail(url):
     return path.rsplit("/", 1)[-1] or _bare(url, 60)
 
 
-def _net(kind, t, method, what, result, good):
-    return ('<div class="lv lv-%s"><span class="lv-t">%s</span><span class="lv-m">%s</span>'
-            '<span class="lv-u">%s</span><span class="lv-r%s">%s</span></div>'
+# ---- ระบายสีโค้ดแบบโปรแกรมแก้โค้ด แยกตามภาษา
+# ตัดคำทั้งบรรทัดก่อนแล้วค่อยใส่ไฮไลต์ตรงลิงก์ สีของคำจึงไม่ขาดตอนตรงขอบไฮไลต์
+# บรรทัดที่ได้มาเป็นช่วงที่ตัดมาจากกลางไฟล์ อาจเริ่มกลางแท็กหรือกลางข้อความ
+# จึงต้องเดาสถานะตอนเริ่มบรรทัดก่อน (ดู _html_tokens และ _css_start)
+
+LANG_NAME = {"html": "HTML", "css": "CSS", "js": "JavaScript", "json": "JSON"}
+FILE_ICON = {"html": "&lt;&gt;", "css": "#", "js": "JS", "json": "{}"}
+
+_JS_CONTROL = frozenset((
+    "if else for while do return break continue switch case default throw "
+    "try catch finally import export from await yield").split())
+_JS_STORAGE = frozenset((
+    "var let const function class extends new this super typeof instanceof "
+    "void delete in of async static get set true false null undefined NaN "
+    "Infinity").split())
+
+_JS_TOKEN = re.compile(
+    r"(?P<c>/\*.*?(?:\*/|$)|//.*)"
+    r"|(?P<s>\"(?:[^\"\\]|\\.)*\"?|'(?:[^'\\]|\\.)*'?|`(?:[^`\\]|\\.)*`?)"
+    r"|(?P<n>\b(?:0[xX][\da-fA-F]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)\b)"
+    r"|(?P<w>[A-Za-z_$][\w$]*)"
+    r"|(?P<b>[()\[\]{}])",
+    re.S)
+
+_JSON_TOKEN = re.compile(
+    r"(?P<s>\"(?:[^\"\\]|\\.)*\"?)"
+    r"|(?P<n>-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)"
+    r"|(?P<k>\b(?:true|false|null)\b)"
+    r"|(?P<b>[\[\]{}])",
+    re.S)
+
+_CSS_TOKEN = re.compile(
+    r"(?P<c>/\*.*?(?:\*/|$))"
+    r"|(?P<s>\"(?:[^\"\\]|\\.)*\"?|'(?:[^'\\]|\\.)*'?)"
+    r"|(?P<at>@[\w-]+)"
+    r"|(?P<imp>!\s*important)"
+    r"|(?P<hex>#[\w-]+)"
+    r"|(?P<n>-?(?:\d+\.?\d*|\.\d+)(?:%|[a-zA-Z]+\b)?)"
+    r"|(?P<w>-{0,2}[A-Za-z_][\w-]*)"
+    r"|(?P<b>[{}()\[\]])"
+    r"|(?P<p>[:;])"
+    r"|(?P<o>[.>+~*,=|^$&])",
+    re.S)
+
+_HTML_TEXT = re.compile(
+    r"(?P<c><!--.*?(?:-->|$))|(?P<tag></?[A-Za-z][\w:.-]*)|(?P<ent>&#?\w+;)", re.S)
+_HTML_TAG = re.compile(
+    r"(?P<end>/?>)|(?P<s>\"[^\"]*\"?|'[^']*'?)|(?P<eq>=)|(?P<name>[^\s\"'=<>/]+)", re.S)
+
+
+def _bracket(ch, depth):
+    """วงเล็บคู่เดียวกันสีเดียวกัน วนสามสีตามชั้น"""
+    if ch in "([{":
+        return "b%d" % (depth % 3), depth + 1
+    depth = max(depth - 1, 0)
+    return "b%d" % (depth % 3), depth
+
+
+def _js_tokens(t):
+    depth = 0
+    for m in _JS_TOKEN.finditer(t):
+        g, (a, b), w = m.lastgroup, m.span(), m.group()
+        if g == "w":
+            prev, nxt = t[:a].rstrip()[-1:], t[b:].lstrip()[:1]
+            if prev == ".":
+                cls = "f" if nxt == "(" else "v"
+            elif w in _JS_CONTROL:
+                cls = "k2"
+            elif w in _JS_STORAGE:
+                cls = "k"
+            elif nxt == "(":
+                cls = "f"
+            elif len(w) > 1 and w.isupper():
+                cls = "cn"
+            elif w[0].isupper():
+                cls = "t"
+            else:
+                cls = "v"
+        elif g == "b":
+            cls, depth = _bracket(w, depth)
+        else:
+            cls = g
+        yield a, b, cls
+
+
+def _json_tokens(t):
+    depth = 0
+    for m in _JSON_TOKEN.finditer(t):
+        g, (a, b) = m.lastgroup, m.span()
+        if g == "s":
+            cls = "v" if t[b:].lstrip().startswith(":") else "s"
+        elif g == "b":
+            cls, depth = _bracket(m.group(), depth)
+        else:
+            cls = g
+        yield a, b, cls
+
+
+def _css_start(t):
+    """บรรทัดเริ่มตรงส่วนไหนของ CSS: ตัวเลือก ชื่อคุณสมบัติ หรือค่า"""
+    ob, cb = t.find("{"), t.find("}")
+    if ob >= 0 and (cb < 0 or ob < cb):
+        return "sel"
+    co, sc = t.find(":"), t.find(";")
+    return "prop" if co >= 0 and (sc < 0 or co < sc) else "val"
+
+
+def _css_tokens(t):
+    st, depth, i = _css_start(t), 0, 0
+    while True:
+        m = _CSS_TOKEN.search(t, i)
+        if not m:
+            return
+        g, (a, b), x = m.lastgroup, m.span(), m.group()
+        i = b
+        cls = None
+        if g == "w" and x.lower() == "url" and t[b:b + 1] == "(" and st != "sel":
+            # url(...) ที่ไม่มีเครื่องหมายคำพูด ทั้งก้อนคือข้อความ
+            yield a, b, "f"
+            cls, depth = _bracket("(", depth)
+            yield b, b + 1, cls
+            i = b + 1
+            if t[i:i + 1] not in ("'", '"'):
+                e = t.find(")", i)
+                e = len(t) if e < 0 else e
+                if e > i:
+                    yield i, e, "s"
+                i = e
+            continue
+        if g in ("c", "s"):
+            cls = g
+        elif g == "at":
+            cls = "k2"
+        elif g == "imp":
+            cls = "k"
+        elif g == "b":
+            if x == "{":
+                st = "prop"
+            elif x == "}":
+                st = "sel"
+            cls, depth = _bracket(x, depth)
+        elif g == "p":
+            if x == ":" and st == "prop":
+                st = "val"
+            elif x == ";" and st == "val":
+                st = "prop"
+            elif st == "sel":
+                cls = "sel"
+        elif st == "sel":
+            cls = "sel"
+        elif g == "hex":
+            cls = "s"
+        elif g == "n":
+            cls = "n"
+        elif g == "w":
+            cls = "f" if t[b:b + 1] == "(" else ("v" if st == "prop" else "s")
+        if cls:
+            yield a, b, cls
+
+
+def _html_tokens(t):
+    n = len(t)
+    gt, lt = t.find(">"), t.find("<")
+    tag = gt >= 0 and (lt < 0 or gt < lt)          # บรรทัดเริ่มกลางแท็ก
+    i, want = 0, False
+    if tag and t.count('"', 0, gt) % 2:            # และเริ่มกลางค่าที่อยู่ในเครื่องหมายคำพูด
+        q = t.find('"')
+        yield 0, q + 1, "s"
+        i = q + 1
+    while i < n:
+        m = (_HTML_TAG if tag else _HTML_TEXT).search(t, i)
+        if not m:
+            return
+        g, (a, b) = m.lastgroup, m.span()
+        i = b
+        if tag:
+            if g == "end":
+                yield a, b, "p"
+                tag = False
+            elif g == "eq":
+                want = True
+            else:
+                yield a, b, "s" if (g == "s" or want) else "v"
+                want = False
+        elif g == "c":
+            yield a, b, "c"
+        elif g == "ent":
+            yield a, b, "k"
+        else:
+            k = 2 if m.group().startswith("</") else 1
+            yield a, a + k, "p"
+            yield a + k, b, "k"
+            tag, want = True, False
+
+
+_TOKENS = {"html": _html_tokens, "css": _css_tokens, "js": _js_tokens, "json": _json_tokens}
+
+
+def _lead(text, spans):
+    """
+    บรรทัดที่ตัดมาอาจเริ่มกลางข้อความในเครื่องหมายคำพูด ถ้าไม่รู้ตัว คู่ของเครื่องหมายคำพูด
+    จะสลับกันทั้งบรรทัด ลิงก์ที่พบกลายเป็นโค้ด ส่วนโค้ดกลายเป็นข้อความ
+    ลิงก์ที่พบมักอยู่ในเครื่องหมายคำพูดเสมอ จึงนับจากตัวที่อยู่หน้าลิงก์ย้อนไปถึงต้นบรรทัด
+    ถ้าได้เลขคี่แปลว่าต้นบรรทัดอยู่กลางข้อความ คืนตำแหน่งที่ข้อความนั้นจบ
+    """
+    if not spans:
+        return 0
+    a = spans[0][0]
+    if a < 1 or text[a - 1] not in "\"'`":
+        return 0
+    q = re.compile(r"(?<!\\)" + re.escape(text[a - 1]))
+    marks = [m.start() for m in q.finditer(text, 0, a - 1)]
+    return marks[0] + 1 if len(marks) % 2 else 0
+
+
+def line_html(text, lang="js", spans=()):
+    """โค้ดหนึ่งบรรทัดพร้อมสีตามภาษา ช่วงใน spans ถูกครอบด้วยไฮไลต์ คืน HTML ที่ปลอดภัยแล้ว"""
+    text = "" if text is None else str(text)
+    spans = list(spans)
+    pieces, at = [], 0
+    toks = _TOKENS.get(lang, _js_tokens)
+    lead = _lead(text, spans) if lang != "html" else 0
+    if lead:
+        pieces.append((0, lead, "s"))
+        at = lead
+    for a, b, cls in ((x + lead, y + lead, c) for x, y, c in toks(text[lead:])):
+        if a < at or b <= a:
+            continue
+        if a > at:
+            pieces.append((at, a, None))
+        pieces.append((a, b, cls))
+        at = b
+    if at < len(text):
+        pieces.append((at, len(text), None))
+
+    cuts = sorted({x for span in spans for x in span})
+    out, inside = [], False
+    for a, b, cls in pieces:
+        edges = [a] + [c for c in cuts if a < c < b] + [b]
+        for x, y in zip(edges, edges[1:]):
+            hit = any(p <= x < q for p, q in spans)
+            if hit != inside:
+                out.append('<b class="vs-m">' if hit else "</b>")
+                inside = hit
+            bit = esc(text[x:y])
+            out.append('<span class="vk-%s">%s</span>' % (cls, bit) if cls else bit)
+    if inside:
+        out.append("</b>")
+    return "".join(out)
+
+
+# ---- ส่วนประกอบของหน้าต่าง
+
+ERR_ICON = ('<svg class="vs-ic vs-ic-err" viewBox="0 0 16 16" aria-hidden="true">'
+            '<circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.3"/>'
+            '<path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" stroke="currentColor" stroke-width="1.3"/></svg>')
+WARN_ICON = ('<svg class="vs-ic vs-ic-warn" viewBox="0 0 16 16" aria-hidden="true">'
+             '<path d="M8 2.2l6.3 11.3H1.7z" fill="none" stroke="currentColor" stroke-width="1.3" '
+             'stroke-linejoin="round"/><path d="M8 6.4v3.6M8 11.3v1.1" stroke="currentColor" '
+             'stroke-width="1.3"/></svg>')
+
+
+def _icon(lang):
+    return '<i class="vs-fi fi-%s">%s</i>' % (lang if lang in FILE_ICON else "js",
+                                              FILE_ICON.get(lang, "JS"))
+
+
+def _label(name):
+    """ชื่อที่ขึ้นบนแท็บ: ส่วนท้ายของที่อยู่ ถ้าไม่มีก็ใช้ชื่อเว็บ"""
+    name = str(name or "").rstrip("/")
+    return name.rsplit("/", 1)[-1] or name or "ไฟล์"
+
+
+def _crumbs(url, lang, label):
+    """ทางไปถึงไฟล์ เหมือนแถบทางเดินเหนือโค้ด"""
+    p = re.sub(r"^https?://", "", str(url or "")).split("?", 1)[0].split("#", 1)[0]
+    parts = [x for x in p.split("/") if x]
+    if parts and parts[-1] == label:
+        parts = parts[:-1]
+    if len(parts) > 5:
+        parts = parts[:2] + ["…"] + parts[-2:]
+    out = ['<span>%s</span>' % esc(x) for x in parts]
+    out.append('<span class="vs-cf">%s%s</span>' % (_icon(lang), esc(label)))
+    return '<i class="vs-sep">›</i>'.join(out)
+
+
+def _out(kind, t, method, what, result, good):
+    return ('<div class="vo vo-%s"><span class="vo-t">%s</span><span class="vo-m">%s</span>'
+            '<span class="vo-u">%s</span><span class="vo-r%s">%s</span></div>'
             % (kind, _clock(t), method, esc(what), "" if good else " bad", esc(result)))
+
+
+def _problem(level, t, msg, url):
+    return ('<div class="vp vp-%s">%s<span class="vp-msg">%s</span>'
+            '<span class="vp-u">%s</span><span class="vp-t">%s</span></div>'
+            % (level, ERR_ICON if level == "err" else WARN_ICON, esc(msg),
+               esc(_bare(url, 300)), _clock(t)))
 
 
 def _ctype(ev):
     return str(ev.get("ctype") or "").split(";", 1)[0].strip()
 
 
-def trace_html(ev):
-    """หนึ่งเหตุการณ์ของตัวค้นหา เป็นแถวในหน้าต่างโค้ด คืน HTML ที่ปลอดภัยแล้ว"""
-    if not isinstance(ev, dict):
-        return ""
-    k, t = ev.get("k"), ev.get("t")
+class TraceView:
+    """
+    หน้าต่างโค้ดของการค้นหาหนึ่งครั้ง
 
-    if k == "get":
-        bits = [str(ev["status"])] if ev.get("status") else []
-        bits += [x for x in (_ctype(ev), size_text(ev.get("bytes"))) if x]
-        if ev.get("ms") is not None:
-            bits.append("%s ms" % count_text(ev.get("ms")))
-        if ev.get("error"):
-            bits.append(str(ev["error"]))
+    สร้างใหม่ทุกครั้งที่เริ่มค้น แล้วส่งเหตุการณ์ของตัวค้นหาเข้ามาทีละรายการ
+    ที่นี่จำสิ่งที่ต้องรู้ข้ามเหตุการณ์ไว้เอง เช่น ไฟล์ไหนพบรูปไปแล้วกี่รูป
+    บรรทัดล่าสุดของแต่ละไฟล์ และจำนวนปัญหา หน้าเว็บจึงไม่ต้องนับหรือจัดข้อความเอง
+    แค่วาง HTML ลงช่องที่บอก และใส่ข้อความลงที่ที่บอก
+    """
+
+    def __init__(self):
+        self.files = {}          # เลขไฟล์ -> {"n": จำนวนรูป, "line": บรรทัดล่าสุด}
+        self.err = 0
+        self.warn = 0
+
+    # ไฟล์ใหม่: แท็บ รายการในแถบไฟล์ และทางไปถึงไฟล์
+    def _open(self, fid, name, url, lang, lines=None, size=None):
+        self.files[fid] = {"n": 0, "line": 0}
+        label = _label(name)
+        info = []
+        if lines:
+            info.append("%s บรรทัด" % count_text(lines))
+        if size_text(size):
+            info.append(size_text(size))
+        tip = esc(_bare(url, 500))
+        host = re.sub(r"^https?://", "", str(url or "")).split("/", 1)[0]
+        return {
+            "f": str(fid),
+            "tab": ('<button class="vs-tab" type="button" data-f="%d" title="%s">%s'
+                    '<span class="vs-tn">%s</span><i class="vs-dot"></i></button>'
+                    % (fid, tip, _icon(lang), esc(label))),
+            "tree": ('<button class="vs-file" type="button" data-f="%d" title="%s">%s'
+                     '<span class="vs-fn">%s</span><span class="vs-fc">0</span></button>'
+                     % (fid, tip, _icon(lang), esc(label))),
+            "crumb": _crumbs(url, lang, label),
+            "lang": LANG_NAME.get(lang, "Plain Text"),
+            "info": " · ".join(info),
+            "site": host,
+        }
+
+    def _problem(self, level, t, msg, url):
+        if level == "err":
+            self.err += 1
+        else:
+            self.warn += 1
+        return {"prob": _problem(level, t, msg, url), "pn": count_text(self.err + self.warn),
+                "err": count_text(self.err), "warn": count_text(self.warn)}
+
+    def event(self, ev):
+        """เหตุการณ์หนึ่งรายการของตัวค้นหา เป็นสิ่งที่หน้าเว็บต้องวาง"""
+        if not isinstance(ev, dict):
+            return {}
+        k, t = ev.get("k"), ev.get("t")
+
+        if k == "get":
+            bits = [str(ev["status"])] if ev.get("status") else []
+            bits += [x for x in (_ctype(ev), size_text(ev.get("bytes"))) if x]
+            if ev.get("ms") is not None:
+                bits.append("%s ms" % count_text(ev.get("ms")))
+            if ev.get("error"):
+                bits.append(str(ev["error"]))
+            try:
+                good = 0 < int(ev.get("status") or 0) < 400 and not ev.get("error")
+            except (TypeError, ValueError):
+                good = False
+            out = {"out": _out("get", t, "GET", _bare(ev.get("url")), " · ".join(bits), good)}
+            if not good:
+                why = ev.get("error") or ("ปลายทางตอบ %s" % ev.get("status"))
+                out.update(self._problem("err", t, "เปิดไฟล์ไม่ได้ · %s" % why, ev.get("url")))
+            return out
+
+        if k == "head":
+            bits = [str(ev.get("status") or "—")]
+            bits += [x for x in (_ctype(ev), size_text(ev.get("bytes"))) if x]
+            if ev.get("drop"):
+                bits.append("ตัดทิ้ง")
+            ok = bool(ev.get("ok"))
+            out = {"out": _out("head", t, "HEAD", _bare(ev.get("url")), " · ".join(bits), ok)}
+            if not ok:
+                code = ev.get("status") or "ไม่ตอบ"
+                if ev.get("drop"):
+                    out.update(self._problem("err", t, "ลิงก์ใช้ไม่ได้ (%s) · ตัดออกจากผลลัพธ์" % code,
+                                             ev.get("url")))
+                else:
+                    out.update(self._problem("warn", t, "ลิงก์อาจใช้ไม่ได้ (%s)" % code,
+                                             ev.get("url")))
+            return out
+
+        if k == "orig":
+            res = size_text(ev.get("bytes")) or "พบไฟล์"
+            try:
+                gain = int(ev.get("bytes") or 0) - int(ev.get("was") or 0)
+            except (TypeError, ValueError):
+                gain = 0
+            if ev.get("was") and gain > 0:
+                res += " (+%s)" % size_text(gain)
+            return {"out": _out("orig", t, "ORIG",
+                                "%s → %s" % (_tail(ev.get("from")), _bare(ev.get("to"))), res, True)}
+
+        if k == "doc":
+            try:
+                fid = int(ev.get("id") or 0)
+            except (TypeError, ValueError):
+                fid = 0
+            return {"open": self._open(fid, ev.get("name"), ev.get("url"), ev.get("lang"),
+                                       ev.get("lines"), ev.get("bytes"))}
+
+        if k == "found":
+            return self._found(ev)
+
+        if k == "more":
+            return {"out": '<div class="vo vo-cm"><span class="vo-t">%s</span>'
+                           '// ยังพบลิงก์ต่อเนื่องอีกมาก ดูครบทุกรายการได้ในผลลัพธ์</div>' % _clock(t)}
+        return {}
+
+    def _found(self, ev):
+        out = {}
         try:
-            good = 0 < int(ev.get("status") or 0) < 400 and not ev.get("error")
+            fid = int(ev.get("doc") or 0)
         except (TypeError, ValueError):
-            good = False
-        return _net("get", t, "GET", _bare(ev.get("url")), " · ".join(bits), good)
+            fid = 0
+        if fid not in self.files:
+            # ไม่รู้ว่ามาจากไฟล์ไหน รวมไว้ในไฟล์กลาง
+            out["open"] = self._open(fid, "ลิงก์อื่น ๆ", "", "html")
+        f = self.files[fid]
+        f["n"] += 1
+        lang = ev.get("lang") if ev.get("lang") in _TOKENS else "html"
+        row = ev.get("row") if isinstance(ev.get("row"), dict) else None
 
-    if k == "head":
-        bits = [str(ev.get("status") or "—")]
-        bits += [x for x in (_ctype(ev), size_text(ev.get("bytes"))) if x]
-        if ev.get("drop"):
-            bits.append("ตัดทิ้ง")
-        return _net("head", t, "HEAD", _bare(ev.get("url")), " · ".join(bits),
-                    bool(ev.get("ok")))
+        parts = []
+        if row:
+            try:
+                n = int(row.get("n") or 0)
+            except (TypeError, ValueError):
+                n = 0
+            if f["line"] and n > f["line"] + 1:
+                parts.append('<div class="vs-gap"><span class="vs-g">⋯</span>ข้าม %s บรรทัด</div>'
+                             % count_text(n - f["line"] - 1))
+            elif f["line"] and n < f["line"]:
+                parts.append('<div class="vs-gap"><span class="vs-g">⋯</span></div>')
+            f["line"] = n
+            text = "" if row.get("t") is None else str(row["t"])
+            body = line_html(text, lang, _spans(row, len(text)))
+            if row.get("ca"):
+                body = '<span class="vs-cut">…</span>' + body
+            if row.get("cb"):
+                body += '<span class="vs-cut">…</span>'
+            line = ('<div class="vs-ln"><span class="vs-g">%s</span><span class="vs-c">%s</span></div>'
+                    % (esc(n or ""), body))
+            out["pos"] = "บรรทัด %s, คอลัมน์ %s" % (count_text(n), count_text(row.get("col") or 1))
+        else:
+            code = str(ev.get("code") or "")[:160]
+            line = ('<div class="vs-ln"><span class="vs-g">·</span><span class="vs-c">%s</span></div>'
+                    % line_html(code, lang, [(0, len(code))]))
 
-    if k == "orig":
-        res = size_text(ev.get("bytes")) or "พบไฟล์"
-        try:
-            gain = int(ev.get("bytes") or 0) - int(ev.get("was") or 0)
-        except (TypeError, ValueError):
-            gain = 0
-        if ev.get("was") and gain > 0:
-            res += " (+%s)" % size_text(gain)
-        return _net("orig", t, "ORIG", "%s → %s" % (_tail(ev.get("from")), _bare(ev.get("to"))),
-                    res, True)
-
-    if k == "doc":
-        return ('<div class="lv lv-doc"><span class="lv-t">%s</span><span class="lv-f">%s</span>'
-                '<span class="lv-d">%s บรรทัด · %s</span></div>'
-                % (_clock(t), esc(ev.get("name")), count_text(ev.get("lines")),
-                   esc(size_text(ev.get("bytes")) or "0 B")))
-
-    if k == "found":
-        row = ev.get("row")
-        code = code_html([row]) if isinstance(row, dict) else ""
-        if not code:
-            code = ('<div class="rdrow"><span class="rdgut">·</span>'
-                    '<span class="rdsrc"><b>%s</b></span></div>' % paint(str(ev.get("code") or "")[:160]))
-        chips = "".join('<i class="lv-x">%s</i>' % esc(s) for s in decode_steps(ev.get("code")))
         src = ev.get("source") or ""
-        return ('<div class="lv-hit">%s<div class="lv-to"><span class="lv-arw">↳</span>'
-                '<i class="lv-s">%s</i>%s<span class="lv-u">%s</span></div></div>'
-                % (code, esc(FOUND_IN.get(src, src)), chips, esc(_bare(ev.get("url"), 400))))
+        bits = [FOUND_IN.get(src, src)] + decode_steps(ev.get("code"))
+        lens = ('<div class="vs-lens">%s<span class="vs-lu">→ %s</span></div>'
+                % ("".join('<span>%s</span><i>|</i>' % esc(b) for b in bits if b),
+                   esc(_bare(ev.get("url"), 400))))
+        out.update({
+            "f": str(fid),
+            "code": '<div class="vs-hit">%s%s%s</div>' % ("".join(parts), lens, line),
+            "cnt": count_text(f["n"]),
+            "badge": "พบแล้ว %s รูป" % count_text(ev.get("count")),
+        })
+        return out
 
-    if k == "more":
-        return ('<div class="lv lv-cm"><span class="lv-t">%s</span>'
-                '// ยังพบลิงก์ต่อเนื่องอีกมาก ดูครบทุกรายการได้ในผลลัพธ์</div>' % _clock(t))
-    return ""
-
-
-def trace_event(ev):
-    """เหตุการณ์หนึ่งรายการที่ส่งให้หน้าเว็บ ข้อความทุกส่วนประกอบเสร็จแล้ว"""
-    out = {"html": trace_html(ev)}
-    if isinstance(ev, dict):
-        if ev.get("k") == "found":
-            out["badge"] = "พบแล้ว %s รูป" % count_text(ev.get("count"))
-        elif ev.get("k") == "doc":
-            out["file"] = str(ev.get("name") or "")
-    return out
-
-
-def trace_note(p):
-    """ความคืบหน้าบางขั้นขึ้นเป็นบรรทัดหมายเหตุในหน้าต่างโค้ด ขั้นอื่นคืนข้อความว่าง"""
-    if not isinstance(p, dict) or p.get("stage") not in NOTE_STAGES:
-        return ""
-    return '<div class="lv lv-cm"><span class="lv-t"></span>// %s</div>' % esc(p.get("text"))
+    def note(self, p):
+        """ความคืบหน้าบางขั้นขึ้นเป็นบรรทัดหมายเหตุในแผงเอาต์พุต ขั้นอื่นคืนข้อความว่าง"""
+        if not isinstance(p, dict) or p.get("stage") not in NOTE_STAGES:
+            return ""
+        return '<div class="vo vo-cm"><span class="vo-t"></span>// %s</div>' % esc(p.get("text"))
 
 
 def scan_summary(res):
