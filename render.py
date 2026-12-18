@@ -671,6 +671,7 @@ class TraceView:
 
     def __init__(self):
         self.last = (None, 0)    # (เลขไฟล์, บรรทัด) ของแถวก่อนหน้า
+        self.apin = 0            # จำนวนสิ่งที่พบในโหมดค้นเส้น API
 
     def event(self, ev):
         k = ev.get("k") if isinstance(ev, dict) else None
@@ -678,7 +679,33 @@ class TraceView:
             return {"code": self._found(ev), "badge": "พบแล้ว %s รูป" % count_text(ev.get("count"))}
         if k == "more":
             return {"code": '<div class="vs-gap">ยังพบลิงก์ต่อเนื่องอีกมาก ดูครบทุกรายการได้ในผลลัพธ์</div>'}
+        if k == "api":
+            self.apin += 1
+            return {"code": self._api(ev.get("f") or {}), "badge": "พบแล้ว %s รายการ" % count_text(self.apin)}
+        if k == "api-more":
+            return {"code": '<div class="vs-gap">ยังพบอีกมาก ดูครบทุกรายการได้ในผลลัพธ์</div>'}
         return {}
+
+    def _api(self, f):
+        """บรรทัดหนึ่งในหน้าต่างโค้ดสดสำหรับโหมดค้นเส้น API/คีย์"""
+        if f.get("kind") == "secret":
+            lab, cls = _SEV.get(f.get("severity"), ("", "info"))
+            chips = [(esc(f.get("name")), "k2"), (lab, "sev-" + cls)]
+            arrow = esc(_bare(f.get("source"), 400))
+        else:
+            chips = [("เส้น API", "k2"),
+                     ("ภายนอก" if f.get("external") else "ในเว็บนี้", "sev-info")]
+            arrow = esc(_bare(f.get("value"), 400))
+        lens = "".join('<span class="%s">%s</span><i>|</i>' % (c, t) for t, c in chips if t)
+        text = str(f.get("line") or "")
+        span = f.get("span") or (0, 0)
+        line = line_html(text, f.get("lang") or "js", [tuple(span)])
+        if f.get("ca"):
+            line = '<span class="vs-cut">…</span>' + line
+        if f.get("cb"):
+            line += '<span class="vs-cut">…</span>'
+        return ('<div class="vs-hit"><div class="vs-lens">%s<span class="vs-lu">→ %s</span></div>'
+                '<div class="vs-ln">%s</div></div>' % (lens, arrow, line))
 
     def _found(self, ev):
         lang = ev.get("lang") if ev.get("lang") in _TOKENS else "html"
@@ -715,3 +742,105 @@ def scan_summary(res):
     except (TypeError, ValueError, AttributeError):
         pass
     return " · ".join(parts)
+
+
+# ==================================================================
+#  โหมดค้นเส้น API และคีย์ที่หลุด
+# ==================================================================
+
+_SEV = {"high": ("ไม่ควรเปิดเผย", "high"),
+        "med": ("ควรตรวจสอบ", "med"),
+        "info": ("ปกติเปิดเผยได้", "info")}
+
+
+def api_summary(res):
+    """ข้อความสรุปของโหมดค้นเส้น API"""
+    st = (res or {}).get("stats") or {}
+    parts = ["ตรวจเสร็จ",
+             "เส้น API %s" % count_text(st.get("endpoints")),
+             "คีย์ %s" % count_text(st.get("secrets"))]
+    try:
+        parts.append("%.1f วินาที" % float(res.get("elapsed")))
+    except (TypeError, ValueError, AttributeError):
+        pass
+    return " · ".join(parts)
+
+
+def _api_row_secret(f):
+    lab, cls = _SEV.get(f.get("severity"), ("", "info"))
+    where = _bare(f.get("source"), 90)
+    copytxt = "%s — %s" % (f.get("name") or "", f.get("source") or "")
+    return (
+        '<div class="apirow sev-%s">'
+        '<span class="apisev sev-%s">%s</span>'
+        '<div class="apimain">'
+        '<div class="apiname">%s</div>'
+        '<div class="apinote">%s · ปิดบังค่าไว้เพื่อความปลอดภัย</div>'
+        '<code class="apival">%s</code>'
+        '<div class="apiwhere">พบใน %s</div>'
+        '</div>'
+        '<button class="sm apicopy" data-copy="%s">คัดลอกตำแหน่ง</button>'
+        '</div>'
+        % (cls, cls, esc(lab), esc(f.get("name")), esc(f.get("note")),
+           esc(f.get("masked")), esc(where), esc(copytxt)))
+
+
+def _api_row_endpoint(f):
+    tag = "ภายนอก" if f.get("external") else "ในเว็บนี้"
+    cls = "med" if f.get("external") else "info"
+    val = f.get("value") or ""
+    return (
+        '<div class="apirow end">'
+        '<span class="apisev sev-%s">%s</span>'
+        '<code class="apival ep" title="%s">%s</code>'
+        '<button class="sm apicopy" data-copy="%s">คัดลอกที่อยู่</button>'
+        '</div>'
+        % (cls, tag, esc(val), esc(_bare(val, 160)), esc(val)))
+
+
+def api_panel(res):
+    """ประกอบพาเนลผลลัพธ์ทั้งหมดของโหมดค้นเส้น API ที่เซิร์ฟเวอร์ หน้าเว็บแค่วางลงไป"""
+    res = res or {}
+    secrets = res.get("secrets") or []
+    ends = res.get("endpoints") or []
+    st = res.get("stats") or {}
+    risky = int(st.get("risky") or 0)
+
+    if not secrets and not ends:
+        return ('<div class="apir"><div class="apiempty glass">'
+                '<p>ไม่พบเส้น API หรือคีย์ในหน้านี้</p>'
+                '<p>หน้านี้อาจไม่มีโค้ดที่เรียกใช้ API ตรง ๆ หรือโหลดข้อมูลหลังเปิดหน้า</p>'
+                '</div></div>')
+
+    parts = ['<div class="apir">']
+
+    if risky:
+        parts.append(
+            '<div class="apibanner"><b>พบคีย์ที่ไม่ควรอยู่ในโค้ดฝั่งหน้าเว็บ %s รายการ</b>'
+            '<span>ใครก็เปิดดูได้ ควรเพิกถอนและออกคีย์ใหม่ แล้วย้ายไปเก็บฝั่งเซิร์ฟเวอร์</span></div>'
+            % count_text(risky))
+
+    cells = [("เส้น API", st.get("endpoints"), False),
+             ("คีย์ที่ควรเป็นความลับ", st.get("risky"), bool(risky)),
+             ("คีย์สาธารณะ", st.get("public"), False),
+             ("ไฟล์ที่อ่าน", res.get("files"), False)]
+    parts.append('<div class="apistat">')
+    for lab, val, key in cells:
+        parts.append('<div class="glass stat%s"><b>%s</b><span>%s</span></div>'
+                     % (" key" if key else "", esc(count_text(val)), esc(lab)))
+    parts.append('</div>')
+
+    if secrets:
+        parts.append('<div class="apigrp"><div class="apihd">คีย์และความลับที่พบ '
+                     '<span>%s</span></div>' % count_text(len(secrets)))
+        parts.extend(_api_row_secret(f) for f in secrets)
+        parts.append('</div>')
+
+    if ends:
+        parts.append('<div class="apigrp"><div class="apihd">เส้น API ที่หน้านี้เรียกใช้ '
+                     '<span>%s</span></div>' % count_text(len(ends)))
+        parts.extend(_api_row_endpoint(f) for f in ends)
+        parts.append('</div>')
+
+    parts.append('</div>')
+    return "".join(parts)

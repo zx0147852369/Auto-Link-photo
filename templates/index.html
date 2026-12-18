@@ -86,6 +86,49 @@
   .depth label:has(input:checked) .dot{border-color:var(--blue);
     background:radial-gradient(circle,var(--blue) 0 42%,#fff 47%);}
   .depth label:has(input:focus-visible){outline:3px solid rgba(92,180,255,.55);outline-offset:2px;}
+  /* โหมดค้นเส้น API เป็นคนละชนิดกับระดับค้นรูป คั่นเส้นบาง ๆ ให้เห็นว่าแยกกลุ่ม */
+  .depth label.alt{margin-top:4px;}
+  .depth label.alt::before{content:"";display:block;height:1px;margin:-4px -2px 11px;
+    background:linear-gradient(90deg,transparent,var(--line-2),transparent);}
+
+  /* พาเนลผลลัพธ์ของโหมดค้นเส้น API */
+  .apir{display:flex;flex-direction:column;gap:15px;}
+  .apiempty{padding:40px 24px;text-align:center;color:var(--ink-3);}
+  .apiempty p:first-child{font-size:16px;color:var(--ink);font-weight:600;margin-bottom:6px;}
+  .apibanner{border-radius:var(--r-s);padding:14px 16px;
+    background:linear-gradient(180deg,rgba(220,74,62,.12),rgba(220,74,62,.07));
+    border:1px solid rgba(201,58,46,.35);}
+  .apibanner b{display:block;color:#b3271a;font-size:14.5px;}
+  .apibanner span{display:block;margin-top:3px;font-size:12.5px;color:#9a3a30;}
+  .apistat{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:11px;}
+  .apigrp{display:flex;flex-direction:column;gap:8px;}
+  .apihd{font-weight:700;font-size:14px;color:var(--ink);margin:4px 2px 2px;
+    display:flex;align-items:center;gap:8px;}
+  .apihd span{font-weight:600;font-size:12px;color:var(--ink-3);
+    background:rgba(29,95,209,.09);border-radius:20px;padding:1px 9px;}
+  .apirow{display:flex;align-items:center;gap:12px;padding:11px 14px;
+    background:rgba(255,255,255,.62);border:1px solid var(--line);border-radius:var(--r-s);}
+  .apirow.sev-high{border-color:rgba(201,58,46,.4);background:rgba(220,74,62,.05);}
+  .apimain{flex:1;min-width:0;}
+  .apiname{font-weight:600;font-size:13.5px;color:var(--ink);}
+  .apinote{font-size:11.5px;color:var(--ink-3);margin:1px 0 6px;}
+  .apival{display:inline-block;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;
+    color:#1c3d7a;background:rgba(29,95,209,.07);border-radius:6px;padding:2px 8px;
+    max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;}
+  .apival.ep{color:#245a3a;background:rgba(32,120,70,.08);}
+  .apiwhere{font-size:11.5px;color:var(--ink-3);margin-top:5px;}
+  .apisev{flex:none;font-size:11px;font-weight:700;border-radius:20px;padding:3px 10px;white-space:nowrap;}
+  .apisev.sev-high{color:#fff;background:#c33a2e;}
+  .apisev.sev-med{color:#7a4c08;background:rgba(230,170,40,.28);}
+  .apisev.sev-info{color:#2a5398;background:rgba(29,95,209,.13);}
+  .apicopy{flex:none;}
+  .apirow.end{gap:10px;}
+  .apirow.end .apival{flex:1;}
+  /* สีป้ายระดับความเสี่ยงในหน้าต่างโค้ดสด (พื้นมืด) */
+  .vs-lens .sev-high{color:#f48771;}
+  .vs-lens .sev-med{color:#e2c08d;}
+  .vs-lens .sev-info{color:#9cdcfe;}
+  .vs-lens .k2{color:#c586c0;}
 
   .opts{display:flex;flex-direction:column;gap:11px;}
   .opts label{display:flex;align-items:flex-start;gap:10px;cursor:pointer;
@@ -390,6 +433,11 @@
           <span class="dt"><span class="dot"></span>ละเอียดสูงสุด</span>
           <span class="dd">ค้นหาทุกซอกทุกมุม และหาไฟล์ต้นฉบับโดยเทียบขนาดภาพจริง</span>
         </label>
+        <label class="alt">
+          <input type="radio" name="lv" value="api">
+          <span class="dt"><span class="dot"></span>เส้น API และคีย์ที่หลุด</span>
+          <span class="dd">ตรวจที่อยู่ API และคีย์/ความลับที่เผลอฝังไว้ในโค้ดหน้าเว็บ ค่าคีย์จะถูกปิดบังให้เสมอ</span>
+        </label>
       </div>
     </section>
 
@@ -675,8 +723,22 @@
       `<div class="glass stat${k?" key":""}"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("");
   }
 
+  // โหมดค้นเส้น API: เซิร์ฟเวอร์ประกอบพาเนลมาเสร็จแล้ว หน้าเว็บแค่วางลงไป
+  function renderApi(r){
+    DATA=[]; INFO={}; SEL.clear();
+    $("#pTxt").textContent=r.summary||"ตรวจเสร็จ";
+    $("#origin").textContent=(r.page_title?r.page_title+" — ":"")+r.page_url;
+    $("#secFilter").hidden=true; $("#secAction").hidden=true;
+    $("#stats").innerHTML="";
+    const v=$("#view"); v.className=""; v.innerHTML=r.panel_html||"";
+    $("#out").hidden=false;
+    if(r.count) toast("ตรวจพบ "+r.count+" รายการ");
+  }
+
   // ---------------- interactions ----------------
   $("#view").addEventListener("click", e=>{
+    const cp=e.target.closest(".apicopy");
+    if(cp){ copy(cp.dataset.copy||"").then(ok=>toast(ok?"คัดลอกแล้ว":"คัดลอกไม่สำเร็จ")); return; }
     const host=e.target.closest("[data-u]"); if(!host) return;
     const u=host.dataset.u;
     if(e.target.matches('input[type=checkbox]')){
@@ -795,8 +857,10 @@
   function start(){
     const url=$("#url").value.trim();
     if(!url){ $("#url").focus(); return; }
+    const mode=document.querySelector('input[name=lv]:checked').value;
+    const api=mode==="api";
     const p=new URLSearchParams({
-      url, level:document.querySelector('input[name=lv]:checked').value,
+      url, level:api?3:mode, find:api?"api":"images",
       data_uri:$("#oData").checked?1:0, follow:$("#oFollow").checked?1:0,
       originals:$("#oOrig").checked?1:0, verify:$("#oVerify").checked?1:0,
     });
@@ -832,6 +896,7 @@
 
     ES.addEventListener("result",ev=>{
       const r=JSON.parse(ev.data);
+      if(r.mode==="api"){ finish(); renderApi(r); return; }
       DATA=r.images||[]; INFO=r.info||{};
       finish();
       $("#pTxt").textContent=r.summary||"ค้นหาเสร็จ";

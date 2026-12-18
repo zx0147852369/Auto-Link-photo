@@ -65,8 +65,10 @@ def api_scan_stream():
     """ส่งความคืบหน้าแบบเรียลไทม์ด้วย Server-Sent Events"""
     url = request.args.get("url", "")
     level = int(request.args.get("level", 2) or 2)
+    find = "api" if request.args.get("find") == "api" else "images"
     opts = dict(
         level=max(1, min(3, level)),
+        find=find,
         include_data_uri=_bool(request.args.get("data_uri")),
         follow_pages=_bool(request.args.get("follow")),
         find_originals=_bool(request.args.get("originals"), True),
@@ -88,8 +90,16 @@ def api_scan_stream():
                     yield sse("progress", payload)
                 elif kind == "result":
                     payload["ok"] = True
-                    payload["count"] = len(payload["images"])
-                    payload["summary"] = render.scan_summary(payload)
+                    if payload.get("mode") == "api":
+                        payload["count"] = len(payload.get("secrets", [])) + len(payload.get("endpoints", []))
+                        payload["summary"] = render.api_summary(payload)
+                        payload["panel_html"] = render.api_panel(payload)
+                        # ค่าคีย์จริงถูกปิดบังที่ apifind แล้ว ส่งออกเฉพาะ panel ที่ประกอบเสร็จ
+                        for k in ("secrets", "endpoints"):
+                            payload.pop(k, None)
+                    else:
+                        payload["count"] = len(payload["images"])
+                        payload["summary"] = render.scan_summary(payload)
                     yield sse("result", payload)
         except ScrapeError as e:
             yield sse("failed", {"error": str(e)})

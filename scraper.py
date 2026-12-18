@@ -974,7 +974,7 @@ class Scanner:
 # ------------------------------------------------------- จุดเข้าใช้งานหลัก
 
 def scan_iter(url, level=2, include_data_uri=False, follow_pages=False,
-              find_originals=True, verify=True, trace=False):
+              find_originals=True, verify=True, trace=False, find="images"):
     """
     ตัวสร้าง (generator) คืนค่าเป็น tuple:
       ("progress", {stage, text})   ระหว่างทำงาน
@@ -992,8 +992,11 @@ def scan_iter(url, level=2, include_data_uri=False, follow_pages=False,
 
     def work():
         try:
-            _run(url, put, stop, trace, level=level, include_data_uri=include_data_uri,
-                 follow_pages=follow_pages, find_originals=find_originals, verify=verify)
+            if find == "api":
+                _run_api(url, put, stop, trace, level=level)
+            else:
+                _run(url, put, stop, trace, level=level, include_data_uri=include_data_uri,
+                     follow_pages=follow_pages, find_originals=find_originals, verify=verify)
         except _Stopped:
             pass
         except BaseException as e:          # ส่งกลับไปให้ฝั่งที่รออยู่จัดการเหมือนเดิม
@@ -1123,6 +1126,85 @@ def _run(url, put, stop, trace, level=2, include_data_uri=False, follow_pages=Fa
         "info": info,
         "stats": sc.stats,
         "level": level,
+        "elapsed": round(time.monotonic() - sc.t0, 2),
+    })
+
+
+API_TRACE_MAX = 250          # บรรทัดที่ขึ้นหน้าต่างโค้ดสดสูงสุด ที่เหลือยังอยู่ครบในผลลัพธ์
+
+
+def _run_api(url, put, stop, trace, level=3):
+    """ค้นหา 'เส้น API' และคีย์/ความลับที่หลุดอยู่ในโค้ดฝั่งหน้าเว็บของหน้าหนึ่ง
+
+    อ่านเฉพาะเนื้อหาที่เว็บส่งให้ทุกคนอยู่แล้ว (HTML และไฟล์ JS/CSS ของหน้า)
+    ไม่ฝ่าการป้องกันใด ๆ ค่าคีย์จริงถูกปิดบังที่ apifind ไม่หลุดออกไปหน้าเว็บ
+    """
+    import apifind
+
+    url = normalize_url(url)
+    sc = Scanner(level=max(3, level), trace=None, stop=stop)   # ยืมเฉพาะส่วนดึงไฟล์
+
+    def progress(stage, text):
+        put("progress", {"stage": stage, "text": text})
+
+    found, sent = [], [0]
+
+    def feed(text, source, lang=None):
+        for f in apifind.scan_text(text, source, lang):
+            found.append(f)
+            if trace:
+                if sent[0] < API_TRACE_MAX:
+                    put("trace", {"k": "api", "f": f})
+                elif sent[0] == API_TRACE_MAX:
+                    put("trace", {"k": "api-more"})
+                sent[0] += 1
+        sc.check()
+
+    progress("connect", "กำลังเชื่อมต่อปลายทาง")
+    html, final_url, ctype = sc.get(url, raise_on_error=True)
+
+    title = urlparse(final_url).netloc
+    if html is None:
+        # ผู้ใช้ใส่ลิงก์ไฟล์โดยตรง ถ้าเป็นไฟล์ข้อความ (เช่น .js) ก็อ่านได้
+        text, furl, ct = fetch_text(sc.sess, final_url, raise_on_error=False)
+        if not text or "image/" in (ct or ""):
+            raise ScrapeError("ลิงก์นี้ไม่ใช่หน้าเว็บหรือไฟล์โค้ด")
+        final_url = furl or final_url
+        progress("parse", "อ่านไฟล์")
+        feed(text, final_url)
+    else:
+        progress("parse", "อ่านโครงสร้างหน้า")
+        soup = BeautifulSoup(html, "html.parser")
+        base = final_url
+        bt = soup.find("base", href=True)
+        if bt:
+            base = urljoin(base, bt["href"].strip())
+        if soup.title:
+            title = soup.title.get_text(strip=True) or title
+        feed(html, final_url, "html")
+
+        jobs = sc._file_list(soup, base, final_url)      # [(kind, url)] ไฟล์ JS/CSS ของหน้า
+        kinds = {u: k for k, u in jobs}
+        urls = [u for _, u in jobs]
+        done = 0
+        for u, text, furl, _ in sc.get_many(urls, final_url):
+            sc.check()
+            done += 1
+            kind = kinds.get(u, "js")
+            progress("asset", "อ่านไฟล์ %s (%d/%d)" % (kind.upper(), done, len(urls)))
+            if text and not text.lstrip()[:15].lower().startswith(("<!doctype", "<html")):
+                feed(text, furl or u, "css" if kind == "css" else "js")
+
+    progress("verify", "สรุปผลการตรวจ")
+    data = apifind.collect(found)
+    put("result", {
+        "mode": "api",
+        "page_url": final_url,
+        "page_title": title,
+        "secrets": data["secrets"],
+        "endpoints": data["endpoints"],
+        "stats": data["stats"],
+        "files": sent[0],
         "elapsed": round(time.monotonic() - sc.t0, 2),
     })
 
