@@ -41,9 +41,34 @@ def check(name, passed, detail=""):
         print("  ตก    %s  %s" % (name, detail))
 
 
+INCLUDE = re.compile(r"""\{%-?\s*include\s+["']([^"']+)["']\s*-?%\}""")
+
+
+def expand(text, depth=0):
+    """
+    แทนคำสั่ง {% include %} ด้วยเนื้อไฟล์จริง
+
+    หน้าเว็บดึงไฟล์ย่อย (เช่น _tokens.css ที่ประกาศสีทั้งหมด) มารวมก่อนส่งให้เบราว์เซอร์
+    ถ้าตรวจไฟล์ดิบ จะไม่เห็นสิ่งที่อยู่ในไฟล์ย่อย แล้วฟ้องว่าตัวแปรสีไม่ได้ประกาศทั้งที่ประกาศแล้ว
+    จึงต้องตรวจในสภาพเดียวกับที่เบราว์เซอร์ได้รับ
+    """
+    if depth > 5:
+        return text
+
+    def put(m):
+        p = os.path.join(HERE, "templates", m.group(1))
+        if not os.path.isfile(p):
+            return m.group(0)
+        with open(p, encoding="utf-8") as f:
+            return expand(f.read(), depth + 1)
+
+    return INCLUDE.sub(put, text)
+
+
 def read(path):
     with open(path, encoding="utf-8") as f:
-        return f.read()
+        text = f.read()
+    return expand(text) if path.endswith(".html") else text
 
 
 def short(path):
