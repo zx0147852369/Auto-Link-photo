@@ -356,3 +356,164 @@ def ext_counts(items):
                 tally[e] = tally.get(e, 0) + 1
     return [{"ext": e, "n": n, "text": "%s (%s)" % (e.upper(), count_text(n))}
             for e, n in sorted(tally.items(), key=lambda kv: (-kv[1], kv[0]))]
+
+
+# ==================================================================
+#  หน้าต่างโค้ดสดระหว่างค้นหา
+# ==================================================================
+
+# แหล่งที่พบ เรียกตามชื่อในโค้ด ให้เห็นว่าลิงก์มาจากส่วนไหนของหน้า
+FOUND_IN = {
+    "img": "<img src>", "srcset": "srcset", "lazy": "<img data-*>",
+    "picture": "<picture>", "meta": "<meta>", "icon": "<link icon>",
+    "css": "url()", "css-file": "url()", "script": "<script>", "js-file": "js",
+    "json-ld": "json-ld", "noscript": "<noscript>", "data-attr": "data-*",
+    "svg": "<svg>", "link": "<a href>", "iframe": "<iframe>", "video": "<video>",
+    "audio": "<audio>", "object": "<object>", "embed": "<embed>",
+    "input": "<input>", "track": "<track>",
+}
+
+# ความคืบหน้าขั้นไหนบ้างที่ขึ้นเป็นบรรทัดหมายเหตุในหน้าต่างโค้ด
+NOTE_STAGES = frozenset(("connect", "page", "parse", "verify", "original"))
+
+_ESCAPED_SLASH = re.compile(r"\\u002[fF]")
+
+
+def decode_steps(code):
+    """ขั้นที่ต้องถอดจากข้อความในโค้ด จนได้ที่อยู่รูปที่เปิดได้จริง"""
+    c = str(code or "")
+    steps = []
+    if "\\/" in c:
+        steps.append("\\/ → /")
+    if _ESCAPED_SLASH.search(c):
+        steps.append("\\u002F → /")
+    if "&amp;" in c:
+        steps.append("&amp; → &")
+    plain = _ESCAPED_SLASH.sub("/", c.replace("\\/", "/")).strip("\"' ")
+    if plain.startswith("//"):
+        steps.append("เติม https:")
+    elif plain and not re.match(r"(?i)(https?:|data:)", plain):
+        steps.append("ต่อโดเมน")
+    return steps
+
+
+def _clock(t):
+    """เวลานับจากเริ่มค้น เช่น 00:03.42"""
+    try:
+        t = max(0.0, float(t or 0))
+    except (TypeError, ValueError):
+        t = 0.0
+    m, s = divmod(t, 60)
+    return "%02d:%05.2f" % (m, s)
+
+
+def _bare(url, most=300):
+    """ที่อยู่แบบไม่มี https:// ตัดให้สั้นพอแสดงในบรรทัดเดียว"""
+    u = re.sub(r"^https?://", "", str(url or ""))
+    return u if len(u) <= most else u[:most - 1] + "…"
+
+
+def _tail(url):
+    """ชื่อไฟล์ท้ายที่อยู่"""
+    path = str(url or "").split("?", 1)[0].rstrip("/")
+    return path.rsplit("/", 1)[-1] or _bare(url, 60)
+
+
+def _net(kind, t, method, what, result, good):
+    return ('<div class="lv lv-%s"><span class="lv-t">%s</span><span class="lv-m">%s</span>'
+            '<span class="lv-u">%s</span><span class="lv-r%s">%s</span></div>'
+            % (kind, _clock(t), method, esc(what), "" if good else " bad", esc(result)))
+
+
+def _ctype(ev):
+    return str(ev.get("ctype") or "").split(";", 1)[0].strip()
+
+
+def trace_html(ev):
+    """หนึ่งเหตุการณ์ของตัวค้นหา เป็นแถวในหน้าต่างโค้ด คืน HTML ที่ปลอดภัยแล้ว"""
+    if not isinstance(ev, dict):
+        return ""
+    k, t = ev.get("k"), ev.get("t")
+
+    if k == "get":
+        bits = [str(ev["status"])] if ev.get("status") else []
+        bits += [x for x in (_ctype(ev), size_text(ev.get("bytes"))) if x]
+        if ev.get("ms") is not None:
+            bits.append("%s ms" % count_text(ev.get("ms")))
+        if ev.get("error"):
+            bits.append(str(ev["error"]))
+        try:
+            good = 0 < int(ev.get("status") or 0) < 400 and not ev.get("error")
+        except (TypeError, ValueError):
+            good = False
+        return _net("get", t, "GET", _bare(ev.get("url")), " · ".join(bits), good)
+
+    if k == "head":
+        bits = [str(ev.get("status") or "—")]
+        bits += [x for x in (_ctype(ev), size_text(ev.get("bytes"))) if x]
+        if ev.get("drop"):
+            bits.append("ตัดทิ้ง")
+        return _net("head", t, "HEAD", _bare(ev.get("url")), " · ".join(bits),
+                    bool(ev.get("ok")))
+
+    if k == "orig":
+        res = size_text(ev.get("bytes")) or "พบไฟล์"
+        try:
+            gain = int(ev.get("bytes") or 0) - int(ev.get("was") or 0)
+        except (TypeError, ValueError):
+            gain = 0
+        if ev.get("was") and gain > 0:
+            res += " (+%s)" % size_text(gain)
+        return _net("orig", t, "ORIG", "%s → %s" % (_tail(ev.get("from")), _bare(ev.get("to"))),
+                    res, True)
+
+    if k == "doc":
+        return ('<div class="lv lv-doc"><span class="lv-t">%s</span><span class="lv-f">%s</span>'
+                '<span class="lv-d">%s บรรทัด · %s</span></div>'
+                % (_clock(t), esc(ev.get("name")), count_text(ev.get("lines")),
+                   esc(size_text(ev.get("bytes")) or "0 B")))
+
+    if k == "found":
+        row = ev.get("row")
+        code = code_html([row]) if isinstance(row, dict) else ""
+        if not code:
+            code = ('<div class="rdrow"><span class="rdgut">·</span>'
+                    '<span class="rdsrc"><b>%s</b></span></div>' % paint(str(ev.get("code") or "")[:160]))
+        chips = "".join('<i class="lv-x">%s</i>' % esc(s) for s in decode_steps(ev.get("code")))
+        src = ev.get("source") or ""
+        return ('<div class="lv-hit">%s<div class="lv-to"><span class="lv-arw">↳</span>'
+                '<i class="lv-s">%s</i>%s<span class="lv-u">%s</span></div></div>'
+                % (code, esc(FOUND_IN.get(src, src)), chips, esc(_bare(ev.get("url"), 400))))
+
+    if k == "more":
+        return ('<div class="lv lv-cm"><span class="lv-t">%s</span>'
+                '// ยังพบลิงก์ต่อเนื่องอีกมาก ดูครบทุกรายการได้ในผลลัพธ์</div>' % _clock(t))
+    return ""
+
+
+def trace_event(ev):
+    """เหตุการณ์หนึ่งรายการที่ส่งให้หน้าเว็บ ข้อความทุกส่วนประกอบเสร็จแล้ว"""
+    out = {"html": trace_html(ev)}
+    if isinstance(ev, dict):
+        if ev.get("k") == "found":
+            out["badge"] = "พบแล้ว %s รูป" % count_text(ev.get("count"))
+        elif ev.get("k") == "doc":
+            out["file"] = str(ev.get("name") or "")
+    return out
+
+
+def trace_note(p):
+    """ความคืบหน้าบางขั้นขึ้นเป็นบรรทัดหมายเหตุในหน้าต่างโค้ด ขั้นอื่นคืนข้อความว่าง"""
+    if not isinstance(p, dict) or p.get("stage") not in NOTE_STAGES:
+        return ""
+    return '<div class="lv lv-cm"><span class="lv-t"></span>// %s</div>' % esc(p.get("text"))
+
+
+def scan_summary(res):
+    """ข้อความสรุปตอนค้นหาเสร็จ"""
+    parts = ["ค้นหาเสร็จ", "พบ %s รูป" % count_text(len((res or {}).get("images") or []))]
+    try:
+        parts.append("%.1f วินาที" % float(res.get("elapsed")))
+    except (TypeError, ValueError, AttributeError):
+        pass
+    return " · ".join(parts)

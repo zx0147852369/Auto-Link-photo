@@ -138,12 +138,80 @@
   .pdot{width:8px;height:8px;border-radius:50%;background:var(--blue);flex:none;
         box-shadow:0 0 0 4px rgba(29,95,209,.15);animation:pu 1.3s ease-in-out infinite;}
   @keyframes pu{0%,100%{opacity:1;}50%{opacity:.3;}}
-  .ptxt{font-size:14.5px;font-weight:600;color:var(--navy);}
+  .ptxt{flex:1;min-width:0;font-size:14.5px;font-weight:600;color:var(--navy);}
   .pnum{margin-left:auto;font-size:13px;font-weight:700;color:var(--blue);
     background:var(--ice);border:1px solid rgba(29,95,209,.2);padding:3px 13px;border-radius:999px;}
-  .plog{border-top:1px solid var(--line);padding:9px 20px 11px;}
-  .plog div{font-family:var(--mono);font-size:12px;color:var(--ink-4);line-height:1.8;
+  .lvtog{display:none;margin-left:12px;flex:none;}
+
+  /* ค้นหาเสร็จ: แถบสรุปผล พับหน้าต่างโค้ดเก็บไว้ กดดูย้อนหลังได้ */
+  .prog.done .pbar i{animation:none;width:100%;transform:none;background:var(--ok);}
+  .prog.fail .pbar i{background:var(--red);}
+  .prog.done .pdot{animation:none;background:var(--ok);box-shadow:0 0 0 4px rgba(18,122,85,.14);}
+  .prog.fail .pdot{background:var(--red);box-shadow:0 0 0 4px rgba(194,54,43,.14);}
+  .prog.done .lvtog{display:inline-block;}
+  .prog.done .live{display:none;}
+  .prog.done.open .live{display:block;}
+
+  /* ================= หน้าต่างโค้ดสด =================
+     แต่ละบรรทัดประกอบเป็น HTML มาจากเซิร์ฟเวอร์ (render.trace_html) หน้าเว็บแค่วางต่อท้าย */
+  .live{--lv-bg:#0b1834;--lv-ink:#c9d6ee;--lv-dim:#7286ad;--lv-url:#e2eaf9;
+    --lv-ok:#7fdca6;--lv-bad:#ff9a90;--lv-hit:#5cb4ff;
+    border-top:1px solid var(--line);background:var(--lv-bg);}
+  .lvhd{display:flex;align-items:center;gap:12px;padding:9px 18px;font-size:12.5px;color:#a9bbdb;
+    background:linear-gradient(180deg,#132a57,#0e2147);border-bottom:1px solid rgba(255,255,255,.07);}
+  .lvhd .lvdot{width:7px;height:7px;border-radius:50%;flex:none;background:#ff6b6b;
+    box-shadow:0 0 0 3px rgba(255,107,107,.18);animation:pu 1.3s ease-in-out infinite;}
+  .prog.done .lvdot{animation:none;background:var(--lv-dim);box-shadow:none;}
+  .lvttl{font-weight:600;color:#eef3fd;flex:none;}
+  .lvttl .lv-was,.prog.done .lvttl .lv-now{display:none;}
+  .prog.done .lvttl .lv-was{display:inline;}
+  .lvfile{display:block;flex:1;min-width:0;font-family:var(--mono);color:#8ec0ff;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .lvjump{flex:none;margin:0;padding:3px 11px;font-size:12px;font-weight:600;border-radius:999px;
+    color:#0b1f47;background:#8ec0ff;border:none;}
+  .lvjump[hidden]{display:none;}
+  .lvbody{height:clamp(300px,58vh,600px);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:8px 0 14px;
+    font-family:var(--mono),"IBM Plex Sans Thai",monospace;font-size:12.5px;line-height:1.72;
+    color:var(--lv-ink);scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.2) transparent;}
+  .lvbody::-webkit-scrollbar{width:9px;height:9px;}
+  .lvbody::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:9px;}
+
+  .lv{display:flex;align-items:baseline;padding:0 18px;white-space:pre;}
+  .lv-t,.rdgut{flex:none;width:68px;color:var(--lv-dim);user-select:none;}
+  .lv-m{flex:none;width:48px;font-weight:500;}
+  .lv-get .lv-m{color:#8ec0ff;}
+  .lv-head .lv-m{color:#6fd8cb;}
+  .lv-orig .lv-m{color:#f4c46a;}
+  /* จอแคบ: ทั้งที่อยู่และผลลัพธ์หดได้ ไม่ให้ผลลัพธ์ยาว ๆ ดันที่อยู่จนหายไปทั้งเส้น */
+  .lv-u{display:block;flex:1 1 55%;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--lv-url);}
+  .lv-r{display:block;flex:0 1 auto;min-width:0;margin-left:16px;overflow:hidden;text-overflow:ellipsis;color:var(--lv-ok);}
+  .lv-r.bad{color:var(--lv-bad);}
+  .lv-cm{color:#8195b9;font-style:italic;margin-top:4px;}
+  .lv-doc{margin-top:10px;padding-top:2px;}
+  .lv-f{font-weight:500;color:#cfe1ff;}
+  .lv-d{margin-left:12px;color:var(--lv-dim);}
+
+  /* ลิงก์ที่พบ: บรรทัดโค้ดจริงพร้อมเลขบรรทัด ไฮไลต์ตรงที่เป็นลิงก์ แล้วตามด้วยที่อยู่ที่ถอดเสร็จ */
+  .lv-hit{display:block;padding:1px 0 3px;animation:lvin .9s ease-out;}
+  @keyframes lvin{from{background:rgba(92,180,255,.13);}to{background:transparent;}}
+  .rdrow{display:flex;align-items:baseline;padding:0 18px;white-space:pre;}
+  .rdsrc{display:block;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+  .rdsrc b{font-weight:500;color:#fff;border-radius:3px;background:rgba(92,180,255,.2);
+    box-shadow:inset 0 -1px 0 var(--lv-hit);}
+  .rdcut{color:var(--lv-dim);}
+  .lv-to{display:flex;align-items:baseline;padding:0 18px 0 86px;white-space:pre;}
+  .lv-arw{flex:none;color:var(--lv-hit);margin-right:8px;}
+  .lv-s,.lv-x{flex:none;font-style:normal;font-size:11px;line-height:1.55;padding:0 7px;
+    border-radius:5px;margin-right:6px;}
+  .lv-s{color:#c3d7ff;background:rgba(142,192,255,.14);}
+  .lv-x{color:#f6d58f;background:rgba(244,196,106,.13);}
+  .lv-to .lv-u{color:var(--lv-ok);}
+
+  .tk-k{color:#c9adff;}
+  .tk-s{color:#a3d5ff;}
+  .tk-n{color:#f4c46a;}
+  .tk-c{color:#8195b9;font-style:italic;}
+  .tk-p{color:#93a6c9;}
 
   .msg{padding:14px 20px;font-size:14.5px;color:var(--ink-2);margin-bottom:18px;}
   .msg.err{color:var(--red);background:var(--red-t);border-color:rgba(194,54,43,.22);}
@@ -282,8 +350,17 @@
     .hero h1{font-size:24px;}
     .hello{grid-template-columns:1fr;}
     body{background-attachment:scroll;}
+    .lvbody{height:clamp(240px,52vh,440px);font-size:11.5px;}
+    .lv,.rdrow{padding:0 12px;}
+    .lv-t{display:none;}
+    .rdgut,.lv-m{width:44px;}
+    .lv-r{margin-left:10px;}
+    .lv-to{padding:0 12px 0 56px;}
   }
-  @media(prefers-reduced-motion:reduce){ html{scroll-behavior:auto;} }
+  @media(prefers-reduced-motion:reduce){
+    html{scroll-behavior:auto;}
+    .lv-hit,.lvhd .lvdot{animation:none;}
+  }
 </style>
 </head>
 <body>
@@ -401,8 +478,17 @@
         <span class="pdot"></span>
         <span class="ptxt" id="pTxt">กำลังเริ่มต้น</span>
         <span class="pnum" id="pNum" style="display:none"></span>
+        <button class="sm lvtog" id="lvTog" type="button">ดูโค้ดที่ระบบอ่าน</button>
       </div>
-      <div class="plog" id="pLog"></div>
+      <div class="live" id="live">
+        <div class="lvhd">
+          <span class="lvdot"></span>
+          <span class="lvttl"><span class="lv-now">โค้ดที่ระบบกำลังอ่าน</span><span class="lv-was">โค้ดที่ระบบอ่าน</span></span>
+          <span class="lvfile" id="lvFile"></span>
+          <button class="lvjump" id="lvJump" type="button" hidden>ไปบรรทัดล่าสุด</button>
+        </div>
+        <div class="lvbody" id="lvBody" role="log" aria-live="off" aria-label="โค้ดที่ระบบอ่าน"></div>
+      </div>
     </div>
 
     <div id="msg"></div>
@@ -674,12 +760,46 @@
     b.disabled=false; b.textContent=old;
   };
 
-  // ---------------- scan ----------------
-  function log(t){
-    const l=$("#pLog"), d=document.createElement("div");
-    d.textContent=t; l.prepend(d);
-    while(l.children.length>3) l.lastChild.remove();
+  // ---------------- หน้าต่างโค้ดสด ----------------
+  // เซิร์ฟเวอร์ประกอบแต่ละบรรทัดมาเสร็จแล้ว หน้าเว็บแค่วางต่อท้าย
+  // รวบวางทีละเฟรมจอ เพราะช่วงตรวจลิงก์อาจมาหลายสิบบรรทัดในเสี้ยววินาที
+  // เก็บไว้ไม่เกิน LV.max บรรทัด เกินแล้วตัดบรรทัดเก่าทิ้ง (ไม่ตัดตอนผู้ใช้เลื่อนขึ้นไปอ่าน)
+  const LV={buf:[],raf:0,follow:true,max:1500};
+  function lvPush(h){
+    if(!h) return;
+    LV.buf.push(h);
+    if(!LV.raf) LV.raf=requestAnimationFrame(lvFlush);
   }
+  function lvFlush(){
+    LV.raf=0;
+    const b=$("#lvBody");
+    b.insertAdjacentHTML("beforeend",LV.buf.join("")); LV.buf.length=0;
+    if(!LV.follow) return;
+    for(let n=b.childElementCount-LV.max;n>0;n--) b.firstElementChild.remove();
+    b.scrollTop=b.scrollHeight;
+  }
+  function lvReset(){
+    if(LV.raf){ cancelAnimationFrame(LV.raf); LV.raf=0; }
+    LV.buf.length=0; LV.follow=true;
+    $("#lvBody").innerHTML=""; $("#lvFile").textContent=""; $("#lvJump").hidden=true;
+  }
+  function lvBottom(){
+    LV.follow=true; $("#lvJump").hidden=true;
+    const b=$("#lvBody"); b.scrollTop=b.scrollHeight;
+  }
+  $("#lvBody").addEventListener("scroll",()=>{
+    const b=$("#lvBody");
+    LV.follow=b.scrollHeight-b.scrollTop-b.clientHeight<48;
+    $("#lvJump").hidden=LV.follow;
+  });
+  $("#lvJump").onclick=lvBottom;
+  $("#lvTog").onclick=()=>{
+    const open=$("#prog").classList.toggle("open");
+    $("#lvTog").textContent=open?"ซ่อนโค้ด":"ดูโค้ดที่ระบบอ่าน";
+    if(open) lvBottom();
+  };
+
+  // ---------------- scan ----------------
   // ยังมีของตามมาอีกไหม
   //
   // ตัวเลือกคุณภาพมาคนละสายกับผลค้นหา ใครเสร็จก่อนมาก่อน
@@ -690,7 +810,9 @@
 
   function finish(){
     if(ES && !QWAIT){ ES.close(); ES=null; }
-    $("#prog").classList.remove("on");
+    // แถบความคืบหน้ากลายเป็นแถบสรุป หน้าต่างโค้ดพับเก็บไว้ให้กดดูย้อนหลัง
+    $("#prog").classList.add("done"); $("#prog").classList.remove("open");
+    $("#lvTog").textContent="ดูโค้ดที่ระบบอ่าน";
     $("#go").disabled=false; $("#go").textContent="เริ่มค้นหา";
     $("#stop").style.display="none";
   }
@@ -713,8 +835,9 @@
     $("#hello").hidden=true;
     $("#msg").innerHTML=""; $("#out").hidden=true;
     $("#secFilter").hidden=true; $("#secAction").hidden=true;
-    $("#pLog").innerHTML=""; $("#pTxt").textContent="กำลังเชื่อมต่อ";
+    lvReset(); $("#pTxt").textContent="กำลังเชื่อมต่อ";
     $("#pNum").style.display="none";
+    $("#prog").classList.remove("done","fail","open");
     $("#prog").classList.add("on");
     $("#go").disabled=true; $("#go").innerHTML='<span class="spin"></span>กำลังค้นหา';
     $("#stop").style.display="";
@@ -727,13 +850,23 @@
       if(d.stage==="found"){
         const e=$("#pNum");
         e.style.display=""; e.textContent="พบแล้ว "+d.text.replace(/\D+/g,"")+" รูป";
-      } else log(d.text);
+      }
+      lvPush(d.html);
+    });
+
+    // สิ่งที่ตัวค้นหากำลังทำ ณ ขณะนั้น: ไฟล์ที่ดึง บรรทัดโค้ดที่เจอรูป การถอดรหัสลิงก์ การตรวจไฟล์
+    ES.addEventListener("trace",ev=>{
+      const d=JSON.parse(ev.data);
+      lvPush(d.html);
+      if(d.badge){ const e=$("#pNum"); e.style.display=""; e.textContent=d.badge; }
+      if(d.file) $("#lvFile").textContent=d.file;
     });
 
     ES.addEventListener("result",ev=>{
       const r=JSON.parse(ev.data);
       DATA=r.images||[]; INFO=r.info||{};
       finish();
+      $("#pTxt").textContent=r.summary||"ค้นหาเสร็จ";
       const exts=[...new Set(DATA.map(d=>d.ext))].sort();
       $("#fExt").innerHTML='<option value="">ทุกนามสกุล</option>'+
         exts.map(e=>`<option value="${esc(e)}">${esc(e)}</option>`).join("");
@@ -746,19 +879,21 @@
 
     ES.addEventListener("failed",ev=>{
       finish();
+      $("#prog").classList.add("fail"); $("#pTxt").textContent="ค้นหาไม่สำเร็จ";
       $("#msg").innerHTML=`<div class="glass msg err">${esc(JSON.parse(ev.data).error||"ค้นหาไม่สำเร็จ")}</div>`;
     });
 
     ES.onerror=()=>{
       if(!ES) return;
       finish();
+      if(!DATA.length){ $("#prog").classList.add("fail"); $("#pTxt").textContent="การเชื่อมต่อขาดตอน"; }
       if(!DATA.length && !$("#msg").innerHTML)
         $("#msg").innerHTML='<div class="glass msg err">การเชื่อมต่อขาดตอน กรุณาลองใหม่อีกครั้ง</div>';
     };
   }
 
   $("#go").onclick=start;
-  $("#stop").onclick=()=>{ hangUp(); finish(); $("#msg").innerHTML='<div class="glass msg">หยุดการค้นหาแล้ว</div>'; };
+  $("#stop").onclick=()=>{ hangUp(); finish(); $("#pTxt").textContent="หยุดการค้นหาแล้ว"; $("#msg").innerHTML='<div class="glass msg">หยุดการค้นหาแล้ว</div>'; };
   $("#url").addEventListener("keydown",e=>{ if(e.key==="Enter") start(); });
 })();
 </script>

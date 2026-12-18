@@ -14,6 +14,7 @@ import requests
 from flask import Flask, jsonify, render_template, request, Response, send_file
 
 import auth
+import render
 import security
 from scraper import (
     _ascii_url,
@@ -64,12 +65,19 @@ def api_scan_stream():
         def sse(event, data):
             return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
         try:
-            for kind, payload in scan_iter(url, **opts):
-                if kind == "progress":
-                    yield sse("progress", payload)
-                else:
+            for kind, payload in scan_iter(url, trace=True, **opts):
+                if kind == "trace":
+                    # บรรทัดในหน้าต่างโค้ด ประกอบเป็น HTML เสร็จจากที่นี่ หน้าเว็บแค่วางต่อท้าย
+                    yield sse("trace", render.trace_event(payload))
+                elif kind == "ping":
+                    yield ": ping\n\n"
+                elif kind == "progress":
+                    note = render.trace_note(payload)
+                    yield sse("progress", dict(payload, html=note) if note else payload)
+                elif kind == "result":
                     payload["ok"] = True
                     payload["count"] = len(payload["images"])
+                    payload["summary"] = render.scan_summary(payload)
                     yield sse("result", payload)
         except ScrapeError as e:
             yield sse("failed", {"error": str(e)})
