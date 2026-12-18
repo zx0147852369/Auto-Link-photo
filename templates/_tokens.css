@@ -1,0 +1,74 @@
+  @import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap");
+
+  /* ============================================================
+     ชุดสีและชิ้นส่วนร่วมของทั้งเว็บ — ทางการ โทนน้ำเงิน แผงกระจก
+     หน้าเข้าสู่ระบบ/สมัคร/ยืนยัน และหน้าค้นหารูปใช้ไฟล์นี้ร่วมกัน
+     ============================================================ */
+  :root{
+    /* น้ำเงินหลัก */
+    --navy:#0b1f47; --navy-2:#112d63;
+    --blue:#1d5fd1; --blue-2:#1a4fb0; --blue-3:#3a82f0;
+    --sky:#5cb4ff; --ice:#e8f1ff; --ice-2:#d6e6ff;
+    /* หมึก */
+    --ink:#0f1c33; --ink-2:#34445e; --ink-3:#5e6c84; --ink-4:#8a97ab;
+    /* กระจก */
+    --glass:rgba(255,255,255,.66); --glass-2:rgba(255,255,255,.82);
+    --glass-line:rgba(255,255,255,.75); --line:rgba(29,62,120,.14); --line-2:rgba(29,62,120,.22);
+    /* สถานะ */
+    --red:#c2362b; --red-t:rgba(253,236,234,.9); --ok:#127a55; --ok-t:rgba(228,246,238,.9);
+    --warn:#8a5a00; --warn-t:rgba(255,245,222,.92);
+    /* ชื่อเดิมที่หน้าต่าง ๆ ยังเรียกใช้ */
+    --dark:var(--blue); --edge-2:var(--line); --sel:var(--ice);
+    /* รูปทรงและเงา */
+    --r:16px; --r-s:10px;
+    --shadow:0 1px 2px rgba(11,31,71,.05), 0 10px 30px rgba(11,31,71,.08);
+    --shadow-lg:0 2px 6px rgba(11,31,71,.06), 0 22px 50px rgba(11,31,71,.14);
+    --blur:blur(18px) saturate(160%);
+    --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    color:var(--ink);
+    font-family:"IBM Plex Sans Thai","Noto Sans Thai","Segoe UI",Tahoma,sans-serif;
+    font-size:15px;line-height:1.6;-webkit-font-smoothing:antialiased;
+  }
+  ::selection{background:#cfe0ff;color:var(--ink);}
+
+  /* แผงกระจก */
+  .glass{background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--r);
+    box-shadow:var(--shadow), inset 0 1px 0 rgba(255,255,255,.8);}
+  @supports ((backdrop-filter:blur(2px)) or (-webkit-backdrop-filter:blur(2px))){
+    .glass-blur{-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);}
+  }
+
+  /* ---------- โลโก้ ---------- */
+  .brand{display:inline-flex;align-items:center;gap:11px;text-decoration:none;color:var(--ink);}
+  .brand .mark{width:36px;height:36px;flex:none;}
+  .brand .word{display:flex;flex-direction:column;line-height:1.15;}
+  .brand .word b{font-size:16px;font-weight:700;letter-spacing:.01em;}
+  .brand .word small{font-size:11px;font-weight:500;letter-spacing:.14em;color:var(--ink-3);text-transform:uppercase;}
+
+  /* ---------- ปุ่มหลัก ---------- */
+  .btn-pri,button.go{
+    font:inherit;font-size:15px;font-weight:600;color:#fff;cursor:pointer;
+    border:1px solid rgba(10,40,110,.35);border-radius:var(--r-s);padding:11px 18px;
+    background:linear-gradient(180deg,var(--blue-3),var(--blue) 55%,var(--blue-2));
+    box-shadow:0 1px 0 rgba(255,255,255,.25) inset, 0 6px 16px rgba(29,95,209,.28);
+    display:flex;align-items:center;justify-content:center;gap:8px;
+    transition:filter .15s ease, box-shadow .15s ease, transform .1s ease;}
+  .btn-pri:hover:not(:disabled),button.go:hover:not(:disabled){
+    filter:brightness(1.06);box-shadow:0 1px 0 rgba(255,255,255,.25) inset, 0 8px 22px rgba(29,95,209,.36);}
+  .btn-pri:active:not(:disabled),button.go:active:not(:disabled){transform:translateY(1px);}
+  .btn-pri:focus-visible,button.go:focus-visible{outline:3px solid rgba(92,180,255,.55);outline-offset:2px;}
+
+  /* ---------- ช่องกรอก ---------- */
+  input[type=text],input[type=email],input[type=password]{
+    width:100%;font:inherit;font-size:15px;color:var(--ink);
+    background:rgba(255,255,255,.88);border:1px solid var(--line-2);border-radius:var(--r-s);
+    padding:11px 13px;outline:none;transition:border-color .15s, box-shadow .15s, background .15s;}
+  input::placeholder{color:var(--ink-4);}
+  input[type=text]:focus,input[type=email]:focus,input[type=password]:focus{
+    background:#fff;border-color:var(--blue);box-shadow:0 0 0 4px rgba(29,95,209,.14);}
+
+  @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;}}
