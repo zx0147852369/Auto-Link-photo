@@ -7,7 +7,7 @@
 <link rel="icon" href="/static/favicon.ico" sizes="any">
 <style>
 {% include "_auth.css" %}
-  .rules{margin-top:9px;background:rgba(240,245,251,.85);border:1px solid var(--edge-2);
+  .rules{margin-top:9px;background:var(--card);border:1px solid var(--edge-2);
     border-radius:10px;padding:10px 12px;}
   .rules .hd{font-size:11px;font-weight:600;color:var(--ink-3);margin-bottom:7px;}
   .rules ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px;}
@@ -36,9 +36,9 @@
 
   <section class="side">
     <div class="side-in">
-      <img class="mark" src="/static/icon.png" alt="">
-      <h2>AUTO LINK <em>PHOTO</em></h2>
-      <p class="tag">สมัครครั้งเดียว ใช้งานได้ทันที ไม่ต้องยืนยันอีเมล</p>
+      {% include "_mark.html" %}
+      <h2>สมัครครั้งเดียว<br><em>ใช้งานได้ทันที</em></h2>
+      <p class="tag">ไม่ต้องยืนยันอีเมล สร้างบัญชีแล้วเริ่มค้นรูปได้เลย</p>
       <ul>
         <li><i></i>ค้นได้ถึงรูปที่ซ่อนอยู่ในไฟล์สไตล์ สคริปต์ และเฟรมย่อย</li>
         <li><i></i>สืบค้นไฟล์ต้นฉบับที่คมชัดกว่าที่แสดงในหน้า</li>
