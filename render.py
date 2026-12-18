@@ -890,8 +890,8 @@ def api_panel(res):
     if dbs:
         parts.append('<div class="apigrp"><div class="apihd">ฐานข้อมูล / SQL '
                      '<span>%s</span></div>'
-                     '<div class="apihint">สตริงเชื่อมต่อ ที่อยู่บริการฐานข้อมูล และไฟล์ดัมป์ '
-                     'ที่พบอ้างถึงในโค้ด (ค่ารหัสผ่านถูกปิดบังไว้)</div>' % count_text(len(dbs)))
+                     '<div class="apihint">สตริงเชื่อมต่อ ที่อยู่บริการฐานข้อมูล ไฟล์ตั้งค่า/ดัมป์ '
+                     'และคำสั่ง SQL ที่พบอ้างถึงในโค้ด (ค่ารหัสผ่านถูกปิดบังไว้)</div>' % count_text(len(dbs)))
         parts.extend(_api_row_db(f) for f in dbs)
         parts.append('</div>')
 

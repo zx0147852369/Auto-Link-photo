@@ -148,6 +148,13 @@ _DB_CONN = [
     ("JDBC", r"\bjdbc:[a-z0-9]{2,20}://[^\s'\"<>`]{6,250}"),
     ("ClickHouse", r"\bclickhouse://[^\s'\"<>`]{6,250}"),
     ("Cassandra", r"\bcassandra://[^\s'\"<>`]{6,250}"),
+    ("Oracle", r"\boracle://[^\s'\"<>`]{6,250}"),
+    ("CockroachDB", r"\bcockroachdb://[^\s'\"<>`]{6,250}"),
+    ("Snowflake", r"\bsnowflake://[^\s'\"<>`]{6,250}"),
+    ("Couchbase", r"\bcouchbases?://[^\s'\"<>`]{6,250}"),
+    ("Neo4j", r"\b(?:neo4j|bolt)(?:\+s(?:sc)?)?://[^\s'\"<>`]{6,250}"),
+    ("Memcached", r"\bmemcached://[^\s'\"<>`]{6,250}"),
+    ("InfluxDB", r"\binfluxdb://[^\s'\"<>`]{6,250}"),
 ]
 _DB_ADO = ("SQL Server (connection string)",
            r"(?i)\b(?:Server|Data Source)\s*=\s*[^;'\"<>]{2,90};[^'\"<>]{0,180}?"
@@ -155,16 +162,41 @@ _DB_ADO = ("SQL Server (connection string)",
 _DB_HOST = [
     ("Firebase Realtime DB", r"\bhttps://[a-z0-9-]{3,40}\.firebaseio\.com\b", "med"),
     ("Firestore", r"\bhttps://firestore\.googleapis\.com[^\s'\"<>`]{0,100}", "info"),
-    ("Supabase", r"\bhttps://[a-z0-9-]{8,45}\.supabase\.(?:co|in)\b", "med"),
+    ("Supabase", r"\bhttps://[a-z0-9-]{8,45}\.(?:supabase\.(?:co|in)|pooler\.supabase\.com)\b", "med"),
     ("MongoDB Atlas", r"\b[a-z0-9-]{3,40}\.[a-z0-9]{4,10}\.mongodb\.net\b", "med"),
     ("Amazon RDS", r"\b[a-z0-9-]{3,63}\.[a-z0-9]{8,20}\.[a-z0-9-]{2,20}\.rds\.amazonaws\.com\b", "med"),
+    ("Amazon DynamoDB", r"\bdynamodb\.[a-z0-9-]{2,20}\.amazonaws\.com\b", "med"),
+    ("AWS Elasticsearch/OpenSearch", r"\b[a-z0-9-]{3,60}\.[a-z0-9-]{2,20}\.es\.amazonaws\.com\b", "med"),
+    ("Elastic Cloud", r"\b[a-z0-9-]{3,50}\.[a-z0-9-]{2,20}\.(?:aws|gcp|azure)\.(?:found\.io|elastic-cloud\.com)\b", "med"),
     ("Azure Cosmos DB", r"\b[a-z0-9-]{3,50}\.documents\.azure\.com\b", "med"),
     ("Azure SQL", r"\b[a-z0-9-]{3,50}\.database\.windows\.net\b", "med"),
+    ("Snowflake", r"\b[a-z0-9-]{3,50}\.snowflakecomputing\.com\b", "med"),
     ("PlanetScale", r"\b[a-z0-9.-]{3,60}\.psdb\.cloud\b", "med"),
     ("Neon", r"\b[a-z0-9-]{3,50}\.neon\.tech\b", "med"),
+    ("Upstash", r"\b[a-z0-9-]{3,50}\.upstash\.io\b", "med"),
+    ("Redis Cloud", r"\b[a-z0-9-]{3,50}\.(?:redns\.redis-cloud\.com|rediscloud\.com)\b", "med"),
+    ("Couchbase Capella", r"\b[a-z0-9-]{3,50}\.cloud\.couchbase\.com\b", "med"),
 ]
 _DB_FILE = ("ไฟล์ฐานข้อมูล/ดัมป์",
-            r"""['"(]([^'"\s<>]{0,200}?(?:/[^/'"\s<>]+)?\.(?:sql|sqlite3?|dump)(?:\.gz|\.bz2|\.zip)?)['")]""")
+            r"""['"]([^'"\s<>]{0,200}?(?:/[^/'"\s<>]+)?\.(?:sql|sqlite3?|dump|bak|mdb|bson)(?:\.gz|\.bz2|\.zip|\.tar(?:\.gz)?)?)['"]""")
+# ไฟล์ตั้งค่า/ความลับที่ถูกอ้างถึง มักเก็บข้อมูลเชื่อมต่อฐานข้อมูล
+_CFG_FILE = re.compile(
+    r"""(?i)['"]((?:[^'"\s<>]{0,180}/)?(?:\.env(?:\.\w+)?|wp-config\.php|config\.php|configuration\.php"""
+    r"""|settings\.py|database\.ya?ml|secrets?\.ya?ml|credentials\.(?:ya?ml|json)|\.git/config|\.pgpass"""
+    r"""|\.htpasswd|docker-compose\.ya?ml|appsettings(?:\.\w+)?\.json|web\.config|dump\.rdb))['"]""")
+# คำสั่ง SQL ที่ฝังในโค้ดฝั่งหน้าเว็บ — บังคับให้มีโครงสร้าง SQL จริง (WHERE/VALUES/SET)
+# กันจับข้อความ UI อย่าง "Delete from downloads" หรือประโยคภาษาอังกฤษทั่วไป
+_SQL_STMT = re.compile(
+    r"(?is)\b("
+    r"SELECT\s+[\s\S]{1,120}?\sFROM\s+[`\"']?[\w.$]{1,64}[`\"']?(?:\s+(?:AS\s+)?[a-z_]\w{0,29})?"
+    r"(?:\s+(?:WHERE|JOIN|INNER|LEFT|RIGHT|CROSS|GROUP|ORDER|HAVING|LIMIT|UNION|ON)\b|\s*;)"
+    r"|INSERT\s+INTO\s+[`\"']?[\w.$]{1,64}[`\"']?\s*(?:\([^)]{1,200}\)\s*)?(?:VALUES|SELECT|SET)\b"
+    r"|UPDATE\s+[`\"']?[\w.$]{1,64}[`\"']?\s+SET\s+[\s\S]{1,120}?\bWHERE\b"
+    r"|DELETE\s+FROM\s+[`\"']?[\w.$]{1,64}[`\"']?\s+WHERE\b"
+    r"|TRUNCATE\s+TABLE\s+[`\"']?[\w.$]{1,64}"
+    r"|DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?[`\"']?[\w.$]{1,64}"
+    r"|UNION\s+(?:ALL\s+)?SELECT\b"
+    r"|CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\"']?[\w.$]{1,64})")
 
 _DB_CONN_RE = [(n, re.compile(p, re.I)) for n, p in _DB_CONN]
 _DB_ADO_RE = re.compile(_DB_ADO[1])
@@ -173,7 +205,9 @@ _DB_FILE_RE = re.compile(_DB_FILE[1], re.I)
 
 _DB_NOTE = {"conn": "สตริงเชื่อมต่อฐานข้อมูล มักมีรหัสผ่านอยู่ด้วย",
             "host": "ที่อยู่บริการฐานข้อมูล ควรตรวจว่าจำกัดสิทธิ์เข้าถึงแล้ว",
-            "file": "ไฟล์ฐานข้อมูล/ดัมป์ที่ถูกอ้างถึง ไม่ควรเปิดให้เข้าถึงได้"}
+            "file": "ไฟล์ฐานข้อมูล/ดัมป์ที่ถูกอ้างถึง ไม่ควรเปิดให้เข้าถึงได้",
+            "cfg": "ไฟล์ตั้งค่า/ความลับที่ถูกอ้างถึง มักเก็บข้อมูลเชื่อมต่อฐานข้อมูล",
+            "sql": "คำสั่ง SQL ฝังในโค้ดฝั่งหน้าเว็บ อาจเป็นช่องโหว่ SQL injection"}
 
 
 def _mask_conn(uri):
@@ -227,6 +261,17 @@ def databases(text, source=""):
             break
         val = m.group(1)
         add(_DB_FILE[0], val, "file", m.start(1), m.end(1), "high", False, val)
+    for i, m in enumerate(_CFG_FILE.finditer(text)):
+        if i >= 200:
+            break
+        val = m.group(1)
+        add("ไฟล์ตั้งค่า/ความลับ", val, "cfg", m.start(1), m.end(1), "high", False, val)
+    for i, m in enumerate(_SQL_STMT.finditer(text)):
+        if i >= 200:
+            break
+        stmt = re.sub(r"\s+", " ", m.group(1)).strip()
+        disp = stmt[:90] + ("…" if len(stmt) > 90 else "")
+        add("คำสั่ง SQL ในโค้ด", disp, "sql", m.start(1), m.end(1), "med", False, stmt[:60].lower())
     return out
 
 
