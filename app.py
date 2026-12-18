@@ -185,5 +185,8 @@ def api_download_zip():
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
-    print(f"\n  เปิดใช้งานที่  http://127.0.0.1:{port}\n")
-    app.run(host="127.0.0.1", port=port, debug=False, threaded=True)
+    # บนโฮสต์ (Railway ตั้ง PORT ให้) ต้องเปิดรับจากภายนอกด้วย 0.0.0.0 ไม่งั้นพร็อกซีเข้าไม่ถึงแล้วขึ้น 502
+    # รันในเครื่องตัวเองยังเปิดแค่ 127.0.0.1 เหมือนเดิม · ตั้ง HOST เองเพื่อบังคับค่าได้
+    host = os.environ.get("HOST") or ("0.0.0.0" if "PORT" in os.environ else "127.0.0.1")
+    print(f"\n  เปิดใช้งานที่  http://{host}:{port}\n")
+    app.run(host=host, port=port, debug=False, threaded=True)
