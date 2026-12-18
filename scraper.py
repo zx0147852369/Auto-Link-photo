@@ -79,13 +79,24 @@ def normalize_url(raw: str) -> str:
     return raw
 
 
+_JSON_ESCAPE = re.compile(r"\\u00([2-7][0-9a-fA-F])")
+
+
+def _unescape(m):
+    c = int(m.group(1), 16)
+    return chr(c) if 0x21 <= c <= 0x7e else m.group(0)
+
+
 def clean_candidate(u: str) -> str:
-    """ล้าง escape sequence ที่พบในสคริปต์ เช่น \\/  และ \\u002F"""
+    """ล้าง escape sequence ที่พบในสคริปต์ เช่น \\/  \\u002F และ \\u0026"""
     if not u:
         return ""
     u = u.strip().strip('"\'')
     u = u.replace("\\/", "/")
     u = re.sub(r"\\u002[fF]", "/", u)
+    # อักขระอื่นที่ JSON เข้ารหัสไว้ เช่น \u0026 แทนเครื่องหมาย & ในพารามิเตอร์
+    # เคยพลาดมาแล้ว ลิงก์รูปจาก YouTube ติด \u0026 ไปทั้งเส้น คัดลอกไปเปิดก็เพี้ยน บางรูปถูกตัดทิ้งเป็นลิงก์เสีย
+    u = _JSON_ESCAPE.sub(_unescape, u)
     u = re.sub(r"&amp;", "&", u)
     if u.startswith("//"):
         u = "https:" + u

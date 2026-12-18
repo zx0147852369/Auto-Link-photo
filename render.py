@@ -376,20 +376,30 @@ FOUND_IN = {
 # ความคืบหน้าขั้นไหนบ้างที่ขึ้นเป็นบรรทัดหมายเหตุในหน้าต่างโค้ด
 NOTE_STAGES = frozenset(("connect", "page", "parse", "verify", "original"))
 
-_ESCAPED_SLASH = re.compile(r"\\u002[fF]")
+_JSON_ESCAPE = re.compile(r"\\u00([2-7][0-9a-fA-F])")
+
+
+def _unescape(m):
+    c = int(m.group(1), 16)
+    return chr(c) if 0x21 <= c <= 0x7e else m.group(0)
 
 
 def decode_steps(code):
-    """ขั้นที่ต้องถอดจากข้อความในโค้ด จนได้ที่อยู่รูปที่เปิดได้จริง"""
+    """ขั้นที่ต้องถอดจากข้อความในโค้ด จนได้ที่อยู่รูปที่เปิดได้จริง
+    (ถอดแบบเดียวกับ scraper.clean_candidate)"""
     c = str(code or "")
     steps = []
     if "\\/" in c:
         steps.append("\\/ → /")
-    if _ESCAPED_SLASH.search(c):
-        steps.append("\\u002F → /")
+    seen = set()
+    for m in _JSON_ESCAPE.finditer(c):
+        k = m.group(1).upper()
+        if k not in seen and m.group(0) != _unescape(m):
+            seen.add(k)
+            steps.append("\\u00%s → %s" % (k, _unescape(m)))
     if "&amp;" in c:
         steps.append("&amp; → &")
-    plain = _ESCAPED_SLASH.sub("/", c.replace("\\/", "/")).strip("\"' ")
+    plain = _JSON_ESCAPE.sub(_unescape, c.replace("\\/", "/")).strip("\"' ")
     if plain.startswith("//"):
         steps.append("เติม https:")
     elif plain and not re.match(r"(?i)(https?:|data:)", plain):
