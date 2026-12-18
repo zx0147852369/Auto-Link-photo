@@ -133,6 +133,104 @@ def mask(value, keep=4):
 
 
 # ======================================================================
+#  ฐานข้อมูล / SQL
+# ======================================================================
+# สตริงเชื่อมต่อ (มักมีรหัสผ่าน), ที่อยู่บริการฐานข้อมูล และไฟล์ดัมป์/ไฟล์ฐานข้อมูล
+# ที่หลุดมาในโค้ดฝั่งหน้าเว็บ — รายงานสิ่งที่เว็บเปิดเผยเอง ไม่ได้เชื่อมต่อหรือดึงข้อมูลใด ๆ
+
+_DB_CONN = [
+    ("MongoDB", r"\bmongodb(?:\+srv)?://[^\s'\"<>`]{6,250}"),
+    ("PostgreSQL", r"\bpostgres(?:ql)?://[^\s'\"<>`]{6,250}"),
+    ("MySQL/MariaDB", r"\b(?:mysql|mysql2|mariadb)://[^\s'\"<>`]{6,250}"),
+    ("Redis", r"\brediss?://[^\s'\"<>`]{4,250}"),
+    ("RabbitMQ (AMQP)", r"\bamqps?://[^\s'\"<>`]{6,250}"),
+    ("SQL Server", r"\b(?:mssql|sqlserver)://[^\s'\"<>`]{6,250}"),
+    ("JDBC", r"\bjdbc:[a-z0-9]{2,20}://[^\s'\"<>`]{6,250}"),
+    ("ClickHouse", r"\bclickhouse://[^\s'\"<>`]{6,250}"),
+    ("Cassandra", r"\bcassandra://[^\s'\"<>`]{6,250}"),
+]
+_DB_ADO = ("SQL Server (connection string)",
+           r"(?i)\b(?:Server|Data Source)\s*=\s*[^;'\"<>]{2,90};[^'\"<>]{0,180}?"
+           r"(?:Password|Pwd)\s*=\s*[^;'\"<>]{1,80}")
+_DB_HOST = [
+    ("Firebase Realtime DB", r"\bhttps://[a-z0-9-]{3,40}\.firebaseio\.com\b", "med"),
+    ("Firestore", r"\bhttps://firestore\.googleapis\.com[^\s'\"<>`]{0,100}", "info"),
+    ("Supabase", r"\bhttps://[a-z0-9-]{8,45}\.supabase\.(?:co|in)\b", "med"),
+    ("MongoDB Atlas", r"\b[a-z0-9-]{3,40}\.[a-z0-9]{4,10}\.mongodb\.net\b", "med"),
+    ("Amazon RDS", r"\b[a-z0-9-]{3,63}\.[a-z0-9]{8,20}\.[a-z0-9-]{2,20}\.rds\.amazonaws\.com\b", "med"),
+    ("Azure Cosmos DB", r"\b[a-z0-9-]{3,50}\.documents\.azure\.com\b", "med"),
+    ("Azure SQL", r"\b[a-z0-9-]{3,50}\.database\.windows\.net\b", "med"),
+    ("PlanetScale", r"\b[a-z0-9.-]{3,60}\.psdb\.cloud\b", "med"),
+    ("Neon", r"\b[a-z0-9-]{3,50}\.neon\.tech\b", "med"),
+]
+_DB_FILE = ("ไฟล์ฐานข้อมูล/ดัมป์",
+            r"""['"(]([^'"\s<>]{0,200}?(?:/[^/'"\s<>]+)?\.(?:sql|sqlite3?|dump)(?:\.gz|\.bz2|\.zip)?)['")]""")
+
+_DB_CONN_RE = [(n, re.compile(p, re.I)) for n, p in _DB_CONN]
+_DB_ADO_RE = re.compile(_DB_ADO[1])
+_DB_HOST_RE = [(n, re.compile(p, re.I), sev) for n, p, sev in _DB_HOST]
+_DB_FILE_RE = re.compile(_DB_FILE[1], re.I)
+
+_DB_NOTE = {"conn": "สตริงเชื่อมต่อฐานข้อมูล มักมีรหัสผ่านอยู่ด้วย",
+            "host": "ที่อยู่บริการฐานข้อมูล ควรตรวจว่าจำกัดสิทธิ์เข้าถึงแล้ว",
+            "file": "ไฟล์ฐานข้อมูล/ดัมป์ที่ถูกอ้างถึง ไม่ควรเปิดให้เข้าถึงได้"}
+
+
+def _mask_conn(uri):
+    """ปิดบังสตริงเชื่อมต่อ: คงชนิดฐานข้อมูลไว้ ซ่อนบัญชี/รหัสผ่านและโฮสต์ส่วนใหญ่"""
+    m = re.match(r"(?i)([a-z][a-z0-9+.-]*://)([^/\s]*@)?([^/?#\s:@]{0,60})", str(uri))
+    if not m:
+        return str(uri)[:10] + "•••"
+    host = m.group(3) or ""
+    hint = (host[:3] + "•••") if len(host) > 3 else "•••"
+    return m.group(1) + ("•••:•••@" if m.group(2) else "") + hint + "/…"
+
+
+def _mask_ado(s):
+    """ปิดบังรหัสผ่านและบัญชีใน connection string แบบ Server=…;Password=…"""
+    s = re.sub(r"(?i)\b(password|pwd)\s*=\s*[^;'\"<>]{1,80}", r"\1=••••", s)
+    s = re.sub(r"(?i)\b(user\s*id|uid|user)\s*=\s*[^;'\"<>]{1,80}", r"\1=••••", s)
+    return s[:70] + ("…" if len(s) > 70 else "")
+
+
+def databases(text, source=""):
+    """คืนสิ่งที่เกี่ยวกับฐานข้อมูลที่พบ: สตริงเชื่อมต่อ (ปิดบังรหัสผ่าน), โฮสต์บริการ, ไฟล์ดัมป์"""
+    seen, out = set(), []
+
+    def add(dbtype, display, kind, a, b, sev, secret, dedup):
+        key = (dbtype, dedup)
+        if key in seen or len(out) >= MAX_SECRETS:
+            return
+        seen.add(key)
+        out.append({"dbtype": dbtype, "display": display, "dbkind": kind,
+                    "severity": sev, "secret": secret, "at": a, "end": b})
+
+    for name, rx in _DB_CONN_RE:
+        for i, m in enumerate(rx.finditer(text)):
+            if i >= 200:
+                break
+            val = m.group(0)
+            add(name, _mask_conn(val), "conn", m.start(), m.end(), "high", True, val)
+    for i, m in enumerate(_DB_ADO_RE.finditer(text)):
+        if i >= 100:
+            break
+        val = m.group(0)
+        add(_DB_ADO[0], _mask_ado(val), "conn", m.start(), m.end(), "high", True, val[:40])
+    for name, rx, sev in _DB_HOST_RE:
+        for i, m in enumerate(rx.finditer(text)):
+            if i >= 200:
+                break
+            val = m.group(0)
+            add(name, val, "host", m.start(), m.end(), sev, False, val)
+    for i, m in enumerate(_DB_FILE_RE.finditer(text)):
+        if i >= 200:
+            break
+        val = m.group(1)
+        add(_DB_FILE[0], val, "file", m.start(1), m.end(1), "high", False, val)
+    return out
+
+
+# ======================================================================
 #  เส้น API (ที่อยู่ที่หน้าเว็บเรียกใช้)
 # ======================================================================
 
@@ -180,7 +278,8 @@ _SCAN_CAP = 6000          # จับต่อหนึ่งรูปแบบ�
 # ในโค้ดหรือ robots.txt เท่านั้น ไม่มีการเดาหรือยิงลองที่อยู่ไปที่เว็บปลายทาง
 _DOOR_RULES = (
     (re.compile(r"(?i)(?:^|[/.=])(?:wp-admin|wp-login|administrator|adminer|phpmyadmin"
-                r"|myadmin|cpanel|whm|plesk|directadmin|webmail|roundcube"
+                r"|myadmin|pgadmin|mongo-express|redis-commander|cloudbeaver|phppgadmin"
+                r"|cpanel|whm|plesk|directadmin|webmail|roundcube"
                 r"|admin(?:[-_](?:login|panel|area|portal|console|cp))?)(?:[/?.&]|$)"), "แผงผู้ดูแล"),
     (re.compile(r"(?i)(?:^|[/.=])(?:backoffice|back-office|backend|dashboard|console|cms"
                 r"|manage|management|controlpanel|control[-_]panel|panel)(?:[/?.&]|$)"), "แผงจัดการ"),
@@ -301,10 +400,13 @@ def _window(text, a, b, shown):
 
 
 def _scrub(s):
-    """ปิดบังค่าที่เข้ารูปแบบคีย์ทุกตัวในข้อความสั้น ๆ (บรรทัดโค้ดหรือที่อยู่ที่มีคีย์ฝังใน query)
-    กันไม่ให้ค่าคีย์จริงหลุดออกไปหน้าเว็บ แม้จะโผล่มาในเส้น API ก็ตาม"""
+    """ปิดบังค่าที่เข้ารูปแบบคีย์/สตริงเชื่อมต่อทุกตัวในข้อความสั้น ๆ (บรรทัดโค้ดหรือที่อยู่)
+    กันไม่ให้ค่าจริงหลุดออกไปหน้าเว็บ แม้จะโผล่มาในเส้น API หรือบรรทัดอื่นก็ตาม"""
     for _n, rx, _sev, _note, keep in _SECRET_RE:
         s = rx.sub(lambda m, k=keep: mask(m.group(0), k), s)
+    for _n, rx in _DB_CONN_RE:
+        s = rx.sub(lambda m: _mask_conn(m.group(0)), s)
+    s = _DB_ADO_RE.sub(lambda m: _mask_ado(m.group(0)), s)
     return s
 
 
@@ -392,6 +494,18 @@ def scan_text(text, source="", lang=None):
                "door": door_label(value), "source": source, "lang": lang,
                "line": line, "span": span, "ca": ca, "cb": cb}
 
+    # ---- ฐานข้อมูล / SQL
+    for d in databases(text, source):
+        shown = d["display"]
+        line, _sp, ca, cb = _window(text, d["at"], d["end"], shown)
+        line = _scrub(line)
+        idx = line.find(shown)
+        span = (idx, idx + len(shown)) if idx >= 0 else (0, 0)
+        yield {"kind": "db", "dbtype": d["dbtype"], "dbkind": d["dbkind"],
+               "severity": d["severity"], "secret": d["secret"], "display": shown,
+               "note": _DB_NOTE.get(d["dbkind"], ""), "source": source, "lang": lang,
+               "line": line, "span": span, "ca": ca, "cb": cb}
+
 
 _ROBOTS = re.compile(r"(?im)^\s*(?:dis)?allow\s*:\s*(\S+)")
 
@@ -442,10 +556,17 @@ def collect(found):
     - เส้น API: ตัดซ้ำตามที่อยู่ (ไม่รวม query) เรียงในเว็บก่อนภายนอก
     """
     secrets, sec_key = [], set()
+    dbs, db_key = [], set()
     doors, door_key = [], set()
     ends, end_key = [], set()
     for f in found:
-        if f["kind"] == "secret":
+        if f["kind"] == "db":
+            k = (f["dbtype"], f["display"])
+            if k in db_key or len(dbs) >= MAX_SECRETS:
+                continue
+            db_key.add(k)
+            dbs.append(f)
+        elif f["kind"] == "secret":
             k = (f["name"], f["masked"])
             if k in sec_key or len(secrets) >= MAX_SECRETS:
                 continue
@@ -465,12 +586,14 @@ def collect(found):
             ends.append(f)
 
     secrets.sort(key=lambda f: _SEV_RANK.get(f["severity"], 3))
+    dbs.sort(key=lambda f: (_SEV_RANK.get(f["severity"], 3), f["dbtype"]))
     doors.sort(key=lambda f: (str(f.get("door")), _clip(f["value"]).lower()))
     ends.sort(key=lambda f: (f["external"], _clip(f["value"]).lower()))
 
     risky = sum(1 for f in secrets if f["severity"] in ("high", "med"))
     public = sum(1 for f in secrets if f["severity"] == "info")
-    return {"secrets": secrets, "doors": doors, "endpoints": ends,
+    return {"secrets": secrets, "databases": dbs, "doors": doors, "endpoints": ends,
             "stats": {"endpoints": len(ends), "secrets": len(secrets), "doors": len(doors),
+                      "databases": len(dbs), "db_risky": sum(1 for f in dbs if f["severity"] == "high"),
                       "risky": risky, "public": public,
                       "external": sum(1 for f in ends if f["external"])}}

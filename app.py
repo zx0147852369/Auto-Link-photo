@@ -91,12 +91,12 @@ def api_scan_stream():
                 elif kind == "result":
                     payload["ok"] = True
                     if payload.get("mode") == "api":
-                        payload["count"] = (len(payload.get("secrets", [])) + len(payload.get("doors", []))
-                                            + len(payload.get("endpoints", [])))
+                        payload["count"] = (len(payload.get("secrets", [])) + len(payload.get("databases", []))
+                                            + len(payload.get("doors", [])) + len(payload.get("endpoints", [])))
                         payload["summary"] = render.api_summary(payload)
                         payload["panel_html"] = render.api_panel(payload)
                         # ค่าคีย์จริงถูกปิดบังที่ apifind แล้ว ส่งออกเฉพาะ panel ที่ประกอบเสร็จ
-                        for k in ("secrets", "doors", "endpoints"):
+                        for k in ("secrets", "databases", "doors", "endpoints"):
                             payload.pop(k, None)
                     else:
                         payload["count"] = len(payload["images"])

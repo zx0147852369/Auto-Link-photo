@@ -688,7 +688,11 @@ class TraceView:
 
     def _api(self, f):
         """บรรทัดหนึ่งในหน้าต่างโค้ดสดสำหรับโหมดค้นเส้น API/คีย์"""
-        if f.get("kind") == "secret":
+        if f.get("kind") == "db":
+            lab, cls = _SEV.get(f.get("severity"), ("", "info"))
+            chips = [(esc(f.get("dbtype")), "k2"), ("ฐานข้อมูล", "sev-" + cls)]
+            arrow = esc(f.get("display") if f.get("secret") else _bare(f.get("display"), 400))
+        elif f.get("kind") == "secret":
             lab, cls = _SEV.get(f.get("severity"), ("", "info"))
             chips = [(esc(f.get("name")), "k2"), (lab, "sev-" + cls)]
             arrow = esc(_bare(f.get("source"), 400))
@@ -760,6 +764,8 @@ def api_summary(res):
     """ข้อความสรุปของโหมดค้นเส้น API"""
     st = (res or {}).get("stats") or {}
     parts = ["ตรวจเสร็จ", "เส้น API %s" % count_text(st.get("endpoints"))]
+    if st.get("databases"):
+        parts.append("ฐานข้อมูล %s" % count_text(st.get("databases")))
     if st.get("doors"):
         parts.append("ประตูหลังบ้าน %s" % count_text(st.get("doors")))
     parts.append("คีย์ %s" % count_text(st.get("secrets")))
@@ -768,6 +774,29 @@ def api_summary(res):
     except (TypeError, ValueError, AttributeError):
         pass
     return " · ".join(parts)
+
+
+def _api_row_db(f):
+    lab, cls = _SEV.get(f.get("severity"), ("", "info"))
+    secret = bool(f.get("secret"))
+    where = _bare(f.get("source"), 90)
+    note = f.get("note") or ""
+    if secret:
+        note = note + " · ปิดบังค่าไว้เพื่อความปลอดภัย"
+    copytxt = ("%s — %s" % (f.get("dbtype") or "", f.get("source") or "")) if secret else f.get("display")
+    return (
+        '<div class="apirow db sev-%s">'
+        '<span class="apisev sev-%s">%s</span>'
+        '<div class="apimain">'
+        '<div class="apiname">%s</div>'
+        '<div class="apinote">%s</div>'
+        '<code class="apival">%s</code>'
+        '<div class="apiwhere">พบใน %s</div>'
+        '</div>'
+        '<button class="sm apicopy" data-copy="%s">%s</button>'
+        '</div>'
+        % (cls, cls, esc(lab), esc(f.get("dbtype")), esc(note), esc(f.get("display")),
+           esc(where), esc(copytxt), "คัดลอกตำแหน่ง" if secret else "คัดลอกที่อยู่"))
 
 
 def _api_row_door(f):
@@ -821,14 +850,15 @@ def api_panel(res):
     """ประกอบพาเนลผลลัพธ์ทั้งหมดของโหมดค้นเส้น API ที่เซิร์ฟเวอร์ หน้าเว็บแค่วางลงไป"""
     res = res or {}
     secrets = res.get("secrets") or []
+    dbs = res.get("databases") or []
     doors = res.get("doors") or []
     ends = res.get("endpoints") or []
     st = res.get("stats") or {}
     risky = int(st.get("risky") or 0)
 
-    if not secrets and not ends and not doors:
+    if not secrets and not ends and not doors and not dbs:
         return ('<div class="apir"><div class="apiempty glass">'
-                '<p>ไม่พบเส้น API คีย์ หรือประตูหลังบ้านในหน้านี้</p>'
+                '<p>ไม่พบเส้น API คีย์ ฐานข้อมูล หรือประตูหลังบ้านในหน้านี้</p>'
                 '<p>หน้านี้อาจไม่มีโค้ดที่เรียกใช้ API ตรง ๆ หรือโหลดข้อมูลหลังเปิดหน้า</p>'
                 '</div></div>')
 
@@ -841,6 +871,7 @@ def api_panel(res):
             % count_text(risky))
 
     cells = [("เส้น API", st.get("endpoints"), False),
+             ("ฐานข้อมูล / SQL", st.get("databases"), bool(st.get("db_risky"))),
              ("ประตูหลังบ้าน", st.get("doors"), bool(doors)),
              ("คีย์ที่ควรเป็นความลับ", st.get("risky"), bool(risky)),
              ("คีย์สาธารณะ", st.get("public"), False),
@@ -850,6 +881,14 @@ def api_panel(res):
         parts.append('<div class="glass stat%s"><b>%s</b><span>%s</span></div>'
                      % (" key" if key else "", esc(count_text(val)), esc(lab)))
     parts.append('</div>')
+
+    if dbs:
+        parts.append('<div class="apigrp"><div class="apihd">ฐานข้อมูล / SQL '
+                     '<span>%s</span></div>'
+                     '<div class="apihint">สตริงเชื่อมต่อ ที่อยู่บริการฐานข้อมูล และไฟล์ดัมป์ '
+                     'ที่พบอ้างถึงในโค้ด (ค่ารหัสผ่านถูกปิดบังไว้)</div>' % count_text(len(dbs)))
+        parts.extend(_api_row_db(f) for f in dbs)
+        parts.append('</div>')
 
     if doors:
         parts.append('<div class="apigrp"><div class="apihd">ประตูทางเข้าหลังบ้าน / หน้าเข้าระบบ '

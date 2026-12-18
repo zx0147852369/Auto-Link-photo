@@ -1257,6 +1257,7 @@ def _run_api(url, put, stop, trace, level=3, follow_pages=False):
         "page_url": final_url,
         "page_title": title,
         "secrets": data["secrets"],
+        "databases": data["databases"],
         "doors": data["doors"],
         "endpoints": data["endpoints"],
         "stats": data["stats"],
