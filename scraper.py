@@ -250,32 +250,26 @@ def _ascii_url(u):
     return requests.utils.requote_uri(u)
 
 
-def fetch_text(sess, url, referer=None, raise_on_error=False, meta=None):
-    """คืน (ข้อความ, url สุดท้าย, content-type) — คืน None ถ้าไม่ใช่ข้อความ
-    meta: ส่ง dict มาถ้าอยากรู้สถานะ ขนาด หรือสาเหตุที่ดึงไม่ได้ (ใช้แสดงในหน้าต่างโค้ด)"""
-    meta = {} if meta is None else meta
+def fetch_text(sess, url, referer=None, raise_on_error=False):
+    """คืน (ข้อความ, url สุดท้าย, content-type) — คืน None ถ้าไม่ใช่ข้อความ"""
     headers = {"Referer": _ascii_url(referer)} if referer else {}
     try:
         r = sess.get(url, timeout=TIMEOUT, allow_redirects=True,
                      stream=True, headers=headers)
     except requests.exceptions.SSLError:
-        meta["error"] = "ใบรับรองความปลอดภัยไม่ถูกต้อง"
         if raise_on_error:
             raise ScrapeError("เชื่อมต่อไม่สำเร็จ: ใบรับรองความปลอดภัยของปลายทางไม่ถูกต้อง")
         return None, url, ""
     except requests.exceptions.Timeout:
-        meta["error"] = "ตอบกลับช้าเกินกำหนด"
         if raise_on_error:
             raise ScrapeError("เชื่อมต่อไม่สำเร็จ: ปลายทางตอบกลับช้าเกินกำหนด")
         return None, url, ""
     except requests.exceptions.RequestException:
-        meta["error"] = "เชื่อมต่อไม่ได้"
         if raise_on_error:
             raise ScrapeError("เชื่อมต่อไม่สำเร็จ: ไม่พบเซิร์ฟเวอร์ปลายทาง หรือถูกปฏิเสธการเชื่อมต่อ")
         return None, url, ""
 
     ctype = r.headers.get("Content-Type", "")
-    meta["status"], meta["ctype"] = r.status_code, ctype
     if r.status_code >= 400:
         r.close()
         if raise_on_error:
@@ -287,7 +281,6 @@ def fetch_text(sess, url, referer=None, raise_on_error=False, meta=None):
         return None, r.url, ctype
 
     data = r.raw.read(MAX_BYTES, decode_content=True)
-    meta["bytes"] = len(data)
     final = r.url
     r.close()
     return decode_text(data, ctype), final, ctype
@@ -409,22 +402,16 @@ class _Doc:
     ใช้หาว่าลิงก์รูปที่พบอยู่บรรทัดไหน แล้วตัดเฉพาะช่วงนั้นไปแสดง
     """
 
-    def __init__(self, name, text, url="", lang="html", id=0):
-        self.name = name
+    def __init__(self, text, lang="html", id=0):
         self.text = text or ""
-        self.url = url or name
         self.lang = lang         # html, css หรือ js ใช้เลือกสีของโค้ด
-        self.id = id             # หน้าเว็บใช้เลขนี้แยกว่าบรรทัดไหนเป็นของไฟล์ไหน
-        self.told = False        # ส่งหัวไฟล์ไปที่หน้าต่างโค้ดแล้วหรือยัง
+        self.id = id             # ใช้ดูว่าบรรทัดที่พบติดกันมาจากไฟล์เดียวกันไหม
         self._nl = None
 
     def _lines(self):
         if self._nl is None:
             self._nl = array("q", (m.start() for m in _NEWLINE.finditer(self.text)))
         return self._nl
-
-    def line_count(self):
-        return len(self._lines()) + 1
 
     def offset(self, line, col=0):
         """ตำแหน่งในไฟล์ของบรรทัดและคอลัมน์ที่ตัวอ่าน HTML บอกมา"""
@@ -468,7 +455,6 @@ class _Doc:
         return {
             "t": _CONTROL.sub(" ", t[a:b]),
             "n": k + 1,
-            "col": pos - ls + 1,
             "hit": [pos - a, pos - a + show],
             "ca": a > ls and (a - ls > 256 or bool(t[ls:a].strip())),
             "cb": b < le,
@@ -517,55 +503,39 @@ class Scanner:
         self._told_found = 0
 
     # ---- หน้าต่างโค้ด
-    def _emit(self, ev):
-        ev["t"] = round(time.monotonic() - self.t0, 2)
-        self.trace(ev)
-
     def check(self):
         """จุดตรวจ ถ้าผู้ใช้เลิกรอแล้วให้หยุดตรงนี้"""
         if self.stop is not None and self.stop.is_set():
             raise _Stopped()
 
-    def use(self, name, text, url="", lang="html"):
+    def use(self, text, lang="html"):
         """เริ่มอ่านไฟล์ใหม่ ลิงก์ที่พบหลังจากนี้จะชี้บรรทัดในไฟล์นี้"""
         if not self.trace:
             self._doc = None
             return
         self._docs += 1
-        self._doc = _Doc(name, text, url, lang, self._docs)
+        self._doc = _Doc(text, lang, self._docs)
 
-    def get(self, url, referer=None, kind="page", raise_on_error=False):
-        """ดึงข้อความหนึ่งไฟล์ แล้วรายงานผลลงหน้าต่างโค้ด"""
+    def get(self, url, referer=None, raise_on_error=False):
+        """ดึงข้อความหนึ่งไฟล์ ก่อนดึงดูก่อนว่าผู้ใช้ยังรออยู่ไหม"""
         self.check()
-        meta, began = {}, time.monotonic()
-        try:
-            return fetch_text(self.sess, url, referer=referer,
-                              raise_on_error=raise_on_error, meta=meta)
-        finally:
-            if self.trace:
-                self._emit(dict(meta, k="get", kind=kind, url=url,
-                                ms=int((time.monotonic() - began) * 1000)))
+        return fetch_text(self.sess, url, referer=referer, raise_on_error=raise_on_error)
 
     def _tell_found(self, url, source, code, el, at):
         """ส่งบรรทัดโค้ดตรงที่พบลิงก์นี้ไปที่หน้าต่างโค้ด"""
         self._told_found += 1
         if self._told_found > TRACE_FOUND_MAX:
             if self._told_found == TRACE_FOUND_MAX + 1:
-                self._emit({"k": "more"})
+                self.trace({"k": "more"})
             return
         code = str(code or "")
         doc, row = self._doc, None
         if doc is not None:
-            if not doc.told:
-                doc.told = True
-                self._emit({"k": "doc", "id": doc.id, "name": doc.name, "url": doc.url[:500],
-                            "lang": doc.lang, "lines": doc.line_count(),
-                            "bytes": len(doc.text)})
             pos, size = doc.locate(code, el, at)
             if pos >= 0:
                 row = doc.peek(pos, size)
                 code = doc.text[pos:pos + size]      # ตามที่เขียนไว้จริงในไฟล์
-        self._emit({"k": "found", "doc": doc.id if doc else 0, "lang": _row_lang(doc, source, el),
+        self.trace({"k": "found", "doc": doc.id if doc else 0, "lang": _row_lang(doc, source, el),
                     "row": row, "code": code[:300], "url": url[:500],
                     "source": source, "count": len(self.records)})
 
@@ -618,8 +588,7 @@ class Scanner:
     # ---- สแกน HTML หนึ่งหน้า
     def scan_html(self, html, base, page_url, progress=None):
         soup = BeautifulSoup(html, "html.parser")
-        p = urlparse(page_url)
-        self.use(p.netloc + (p.path if p.path not in ("", "/") else ""), html, page_url, "html")
+        self.use(html)
         bt = soup.find("base", href=True)
         if bt:
             base = urljoin(base, bt["href"].strip())
@@ -732,19 +701,19 @@ class Scanner:
                 continue      # ข้ามสคริปต์ของบุคคลที่สาม (โฆษณา/สถิติ)
             if progress:
                 progress("asset", f"อ่านไฟล์ {kind.upper()}: {filename_of(aurl)}")
-            text, furl, _ = self.get(aurl, referer=page_url, kind=kind)
+            text, furl, _ = self.get(aurl, referer=page_url)
             if not text:
                 continue
-            self.use(filename_of(furl), text, furl, kind)
+            self.use(text, kind)
             if kind == "css":
                 self.stats["css"] += 1
                 for at, raw, u in _css_hits(text, furl):
                     self.add(u, "css-file", furl, page=page_url, code=raw, at=at)
                 for imp in imports_from_css(text, furl)[:6]:
-                    itext, iurl, _ = self.get(imp, referer=page_url, kind="css")
+                    itext, iurl, _ = self.get(imp, referer=page_url)
                     if itext:
                         self.stats["css"] += 1
-                        self.use(filename_of(iurl), itext, iurl, "css")
+                        self.use(itext, "css")
                         for at, raw, u in _css_hits(itext, iurl):
                             self.add(u, "css-file", iurl, page=page_url, code=raw, at=at)
             else:
@@ -766,10 +735,6 @@ class Scanner:
             self.check()
             r = head_info(u, self.sess)
             done[0] += 1
-            if self.trace:
-                self._emit({"k": "head", "url": u, "status": r.get("status"),
-                            "bytes": r.get("bytes"), "ctype": r.get("content_type"),
-                            "ok": r.get("ok"), "drop": self.level >= 3 and not r.get("ok")})
             if progress and done[0] % 5 == 0:
                 progress("checking", f"ตรวจสอบลิงก์ {done[0]}/{len(targets)}")
             return u, r
@@ -826,9 +791,6 @@ class Scanner:
                 }
                 info[cand] = r
                 self.stats["originals"] += 1
-                if self.trace:
-                    self._emit({"k": "orig", "from": src, "to": cand,
-                                "bytes": cand_bytes, "was": base_bytes})
         return info
 
 
@@ -891,7 +853,7 @@ def _run(url, put, stop, trace, level=2, include_data_uri=False, follow_pages=Fa
 
     progress("connect", "กำลังเชื่อมต่อปลายทาง")
 
-    html, final_url, ctype = sc.get(url, kind="page", raise_on_error=True)
+    html, final_url, ctype = sc.get(url, raise_on_error=True)
 
     # กรณีผู้ใช้ใส่ที่อยู่ไฟล์รูปโดยตรง
     if html is None:
@@ -924,7 +886,7 @@ def _run(url, put, stop, trace, level=2, include_data_uri=False, follow_pages=Fa
             phtml, pbase = page_html[purl]
         else:
             progress("page", f"อ่านหน้า: {purl[:90]}")
-            phtml, pbase, _ = sc.get(purl, referer=final_url, kind="page")
+            phtml, pbase, _ = sc.get(purl, referer=final_url)
             if not phtml:
                 continue
 

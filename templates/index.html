@@ -148,124 +148,32 @@
   .prog.fail .pbar i{background:var(--red);}
   .prog.done .pdot{animation:none;background:var(--ok);box-shadow:0 0 0 4px rgba(18,122,85,.14);}
   .prog.fail .pdot{background:var(--red);box-shadow:0 0 0 4px rgba(194,54,43,.14);}
-  .prog.done .lvtog{display:inline-block;}
+  .prog.done .lvtog:not([hidden]){display:inline-block;}
   .prog.done .live{display:none;}
-  .prog.done.open .live{display:block;}
+  .prog.done.open .live:not([hidden]){display:block;}
 
   /* ================= หน้าต่างโค้ดสด =================
-     หน้าตาแบบโปรแกรมแก้โค้ด: แถบไฟล์ แท็บ ตัวโค้ดพร้อมเลขบรรทัด แผงเอาต์พุต/ปัญหา และแถบสถานะ
-     สีโค้ดชุดเดียวกับธีมมืดที่นักพัฒนาคุ้นตา
-     ทุกแถวประกอบเป็น HTML มาจากเซิร์ฟเวอร์ (render.TraceView) หน้าเว็บแค่วางลงช่องที่บอก
-     ชื่อคลาสขึ้นต้นด้วย vs- vo- vp- vk- ทั้งหมด เคยชนกับคลาสของหน้ามาแล้ว (.head) */
-  .live{container-type:inline-size;margin:0 18px 18px;border-radius:10px;overflow:hidden;background:#1e1e1e;color:#cccccc;
-    border:1px solid #0d1424;box-shadow:0 18px 44px rgba(8,26,61,.3);
-    font-family:"Segoe UI",system-ui,"IBM Plex Sans Thai",sans-serif;font-size:13px;}
-  #live button{margin:0;padding:0;border:0;border-radius:0;background:none;color:inherit;
-    font:inherit;font-weight:inherit;box-shadow:none;cursor:pointer;}
-  #live button:focus-visible{outline:1px solid #007fd4;outline-offset:-1px;}
-  #live [hidden]{display:none !important;}
+     มีแต่บรรทัดโค้ดที่พบรูป ไม่มีกรอบหรือเมนูอื่น สีโค้ดชุดเดียวกับธีมมืดที่นักพัฒนาคุ้นตา
+     ทุกแถวประกอบเป็น HTML มาจากเซิร์ฟเวอร์ (render.TraceView) หน้าเว็บแค่วางต่อท้าย
+     ชื่อคลาสขึ้นต้นด้วย vs- และ vk- ทั้งหมด เคยชนกับคลาสของหน้ามาแล้ว (.head) */
+  .live{margin:0 18px 18px;max-height:clamp(300px,60vh,640px);padding:10px 0 14px;border-radius:10px;
+    overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;background:#1e1e1e;color:#d4d4d4;
+    font-family:Consolas,"Cascadia Mono","IBM Plex Mono",Menlo,"IBM Plex Sans Thai",monospace;
+    font-size:13px;line-height:20px;scrollbar-width:thin;scrollbar-color:rgba(121,121,121,.5) transparent;}
+  .live[hidden]{display:none;}
+  .live:focus-visible{outline:2px solid var(--sky);outline-offset:2px;}
 
-  .vs-title{display:flex;align-items:center;gap:10px;height:34px;padding:0 8px 0 14px;
-    background:#3c3c3c;color:#cccccc;font-size:12.5px;}
-  .live .lvdot{width:7px;height:7px;border-radius:50%;flex:none;background:#f14c4c;
-    box-shadow:0 0 0 3px rgba(241,76,76,.2);animation:pu 1.3s ease-in-out infinite;}
-  .prog.done .live .lvdot{animation:none;background:#89d185;box-shadow:none;}
-  .prog.fail .live .lvdot{background:#f14c4c;}
-  .lvttl{flex:none;font-weight:600;color:#e7e7e7;}
-  .lvttl .lv-was,.prog.done .lvttl .lv-now{display:none;}
-  .prog.done .lvttl .lv-was{display:inline;}
-  .vs-cc{display:flex;align-items:center;justify-content:center;gap:7px;flex:0 1 420px;min-width:0;
-    height:23px;margin:0 auto;padding:0 12px;border-radius:6px;border:1px solid #555555;
-    background:rgba(255,255,255,.05);font-size:12px;}
-  .vs-cc svg{width:13px;height:13px;flex:none;opacity:.8;}
-  .vs-site{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .vs-lay{display:flex;gap:2px;flex:none;}
-  #live .vs-ib{display:flex;align-items:center;justify-content:center;width:28px;height:24px;
-    border-radius:5px;color:#c5c5c5;}
-  #live .vs-ib:hover{background:rgba(255,255,255,.1);}
-  .vs-ib svg{width:16px;height:16px;}
-  .vs-ib[aria-pressed="false"] .vs-fill{opacity:0;}
-
-  .vs-main{display:flex;height:clamp(380px,62vh,640px);}
-  .vs-act{flex:none;width:44px;padding-top:2px;background:#333333;}
-  #live .vs-ab{position:relative;display:flex;align-items:center;justify-content:center;
-    width:44px;height:46px;color:#858585;}
-  #live .vs-ab:hover,#live .vs-ab.on{color:#ffffff;}
-  #live .vs-ab.on::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:#ffffff;}
-  .vs-ab svg{width:22px;height:22px;}
-  .vs-side{flex:none;width:214px;min-width:0;display:flex;flex-direction:column;background:#252526;}
-  .live.noside .vs-side{display:none;}
-  .vs-sh{flex:none;height:35px;line-height:35px;padding:0 20px;font-size:11px;color:#bbbbbb;letter-spacing:.04em;}
-  .vs-root{flex:none;display:flex;align-items:center;height:22px;padding:0 8px 0 4px;
-    font-size:11px;font-weight:700;color:#cccccc;text-transform:uppercase;}
-  .vs-root i{flex:none;width:16px;font-style:normal;text-align:center;color:#c5c5c5;}
-  .vs-rn{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .vs-tree{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;padding-bottom:10px;}
-  .vs-tree:empty::before{content:"ยังไม่มีไฟล์ที่พบรูป";display:block;padding:4px 22px;color:#8b8b8b;font-size:12px;}
-  #live .vs-file{display:flex;align-items:center;width:100%;height:22px;padding:0 10px 0 24px;
-    color:#cccccc;text-align:left;}
-  #live .vs-file:hover{background:#2a2d2e;}
-  #live .vs-file.on{background:#37373d;color:#ffffff;}
-  .vs-fn{display:block;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .vs-fc{flex:none;min-width:18px;margin-left:8px;padding:0 5px;border-radius:9px;background:#4d4d4d;
-    color:#ffffff;font-size:11px;line-height:16px;text-align:center;font-variant-numeric:tabular-nums;}
-  .vs-fi{flex:none;width:16px;margin-right:6px;font:700 9.5px/1 Consolas,"IBM Plex Mono",monospace;
-    font-style:normal;text-align:center;letter-spacing:-.03em;}
-  .fi-html{color:#e37933;}
-  .fi-css{color:#519aba;}
-  .fi-js,.fi-json{color:#cbcb41;}
-
-  .vs-edg{flex:1;min-width:0;display:flex;flex-direction:column;background:#1e1e1e;}
-  .vs-tabs{position:relative;flex:none;display:flex;height:35px;background:#252526;
-    overflow-x:auto;overflow-y:hidden;scrollbar-width:none;}
-  .vs-tabs::-webkit-scrollbar{display:none;}
-  #live .vs-tab{display:flex;align-items:center;flex:none;max-width:230px;height:35px;padding:0 10px 0 12px;
-    background:#2d2d2d;color:#969696;border-right:1px solid #252526;}
-  #live .vs-tab:hover{color:#cccccc;}
-  #live .vs-tab.on{background:#1e1e1e;color:#ffffff;box-shadow:inset 0 1px 0 #0078d4;}
-  .vs-tn{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .vs-dot{flex:none;width:8px;height:8px;margin-left:9px;border-radius:50%;}
-  .vs-tab.reading .vs-dot{background:#cccccc;}
-  .prog.done .vs-tab.reading .vs-dot{background:transparent;}
-  /* ทางไปถึงไฟล์ ถ้ายาวเกินให้ตัดทางซ้าย ชื่อไฟล์ด้านขวาต้องเห็นเสมอ */
-  .vs-crumb{display:block;flex:none;height:22px;line-height:22px;padding:0 14px;direction:rtl;text-align:left;
-    color:#a9a9a9;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  .vs-sep{font-style:normal;margin:0 6px;color:#6e6e6e;}
-  .vs-cf{color:#cccccc;}
-  .vs-cf .vs-fi{display:inline-block;margin-right:5px;}
-
-  .vs-edw{position:relative;flex:1;min-height:0;}
-  .vs-ed{position:absolute;inset:0;}
-  .vs-mark{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
-    justify-content:center;gap:12px;color:#6e6e6e;font-size:13px;}
-  .vs-mark b{font:400 56px/1 Consolas,"IBM Plex Mono",monospace;color:#333333;}
-  .vs-mark:not(:last-child){display:none;}
-  .vs-buf{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;visibility:hidden;
-    padding:4px 0 26px;font-family:Consolas,"Cascadia Mono","IBM Plex Mono",Menlo,"IBM Plex Sans Thai",monospace;font-size:13px;line-height:19px;color:#d4d4d4;}
-  .vs-buf.on{visibility:visible;}
-  .vs-buf,.vs-pb,.vs-tree{scrollbar-width:thin;scrollbar-color:rgba(121,121,121,.4) transparent;}
-  .vs-buf::-webkit-scrollbar,.vs-pb::-webkit-scrollbar,.vs-tree::-webkit-scrollbar{width:10px;height:10px;}
-  .vs-buf::-webkit-scrollbar-thumb,.vs-pb::-webkit-scrollbar-thumb,.vs-tree::-webkit-scrollbar-thumb{
-    background:rgba(121,121,121,.4);}
-  #live .vs-jump{position:absolute;right:22px;bottom:14px;padding:4px 12px;border-radius:2px;
-    background:#0e639c;color:#ffffff;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.4);}
-  #live .vs-jump:hover{background:#1177bb;}
-
-  /* แถวโค้ด: เลนส์บอกที่มาและการถอดรหัสอยู่เหนือบรรทัด แล้วตามด้วยบรรทัดโค้ดจริง */
-  .vs-ln{display:flex;white-space:pre;}
-  .vs-g{flex:none;width:66px;padding-right:20px;text-align:right;color:#858585;user-select:none;}
-  .vs-c{display:block;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;padding-right:16px;}
-  .vs-cut{color:#5a5a5a;}
-  .vs-lens{display:block;padding:0 16px 0 66px;font-size:11.5px;line-height:17px;color:#999999;
-    white-space:pre;overflow:hidden;text-overflow:ellipsis;}
-  .vs-lens i{font-style:normal;margin:0 7px;color:#5a5a5a;}
-  .vs-lu{color:#3794ff;}
-  .vs-gap{display:flex;margin:5px 0 2px;font-family:"Segoe UI",system-ui,"IBM Plex Sans Thai",sans-serif;font-size:11.5px;line-height:18px;
-    color:#7d8590;background:#252526;}
+  /* แต่ละรูป: บรรทัดเล็กบอกที่มา การถอดรหัส และที่อยู่จริง แล้วตามด้วยบรรทัดโค้ด */
   .vs-hit{animation:vsin 1s ease-out;}
   @keyframes vsin{from{background:rgba(0,120,212,.22);}to{background:transparent;}}
-  .vs-hit:last-child .vs-ln{background:rgba(255,255,255,.04);box-shadow:inset 0 1px 0 #282828,inset 0 -1px 0 #282828;}
-  .vs-hit:last-child .vs-ln .vs-g{color:#c6c6c6;}
+  .prog.done .vs-hit{animation:none;}      /* กดเปิดดูย้อนหลัง ไม่ใช่แถวใหม่ ไม่ต้องกะพริบ */
+  .vs-lens,.vs-ln{display:block;padding:0 16px;white-space:pre;overflow:hidden;text-overflow:ellipsis;}
+  .vs-lens{color:#999999;}
+  .vs-lens i{font-style:normal;margin:0 8px;color:#5a5a5a;}
+  .vs-lu{color:#3794ff;}
+  .vs-cut{color:#7a7a7a;}
+  .vs-gap{margin:6px 0 4px;padding:0 16px;color:#8b949e;background:#252526;
+    font-family:"IBM Plex Sans Thai","Segoe UI",sans-serif;font-size:12px;}
   .vs-m{font-weight:inherit;border-radius:2px;background:rgba(234,92,0,.33);}
   .vs-hit:last-child .vs-m{background:#515c6a;box-shadow:0 0 0 1px #74879f;}
 
@@ -283,61 +191,6 @@
   .vk-b0{color:#ffd700;}
   .vk-b1{color:#da70d6;}
   .vk-b2{color:#179fff;}
-
-  .vs-pan{flex:none;display:flex;flex-direction:column;height:34%;min-height:112px;
-    border-top:1px solid #414141;background:#1e1e1e;}
-  .live.nopan .vs-pan{display:none;}
-  .vs-ptabs{flex:none;display:flex;gap:4px;height:35px;padding:0 10px;}
-  #live .vs-ptabs button{display:flex;align-items:center;gap:6px;padding:0 10px;font-size:11.5px;
-    letter-spacing:.03em;color:#969696;}
-  #live .vs-ptabs button:hover{color:#e7e7e7;}
-  #live .vs-ptabs button.on{color:#e7e7e7;box-shadow:inset 0 -1px 0 #e7e7e7;}
-  .vs-pn{min-width:18px;padding:0 5px;border-radius:9px;background:#4d4d4d;color:#ffffff;
-    font-size:11px;line-height:16px;text-align:center;}
-  .vs-pb{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:2px 0 8px;
-    font-family:Consolas,"Cascadia Mono","IBM Plex Mono",Menlo,"IBM Plex Sans Thai",monospace;font-size:12px;line-height:18px;color:#cccccc;}
-  .vs-pb:empty::before{display:block;padding:4px 20px;color:#8b8b8b;font-family:"Segoe UI",system-ui,"IBM Plex Sans Thai",sans-serif;font-size:12.5px;}
-  #vsOut:empty::before{content:"ยังไม่มีการดึงไฟล์";}
-  #vsProb:empty::before{content:"ยังไม่พบปัญหาในไฟล์และลิงก์ที่ตรวจ";}
-  .vo{display:flex;align-items:baseline;padding:0 20px;white-space:pre;}
-  .vo-t{flex:none;width:72px;color:#858585;}
-  .vo-m{flex:none;width:46px;font-weight:700;}
-  .vo-get .vo-m{color:#569cd6;}
-  .vo-head .vo-m{color:#4ec9b0;}
-  .vo-orig .vo-m{color:#dcdcaa;}
-  /* จอแคบ: ทั้งที่อยู่และผลลัพธ์หดได้ ไม่ให้ผลลัพธ์ยาว ๆ ดันที่อยู่จนหายไปทั้งเส้น */
-  .vo-u{display:block;flex:1 1 55%;min-width:0;overflow:hidden;text-overflow:ellipsis;color:#cccccc;}
-  .vo-r{display:block;flex:0 1 auto;min-width:0;margin-left:16px;overflow:hidden;text-overflow:ellipsis;color:#89d185;}
-  .vo-r.bad{color:#f48771;}
-  .vo-cm{color:#6a9955;font-style:italic;}
-  .vp{display:flex;align-items:center;gap:8px;padding:0 20px;line-height:22px;white-space:nowrap;}
-  .vs-ic{flex:none;width:14px;height:14px;}
-  .vs-ic-err{color:#f14c4c;}
-  .vs-ic-warn{color:#cca700;}
-  .vp-msg{flex:none;font-family:"Segoe UI",system-ui,"IBM Plex Sans Thai",sans-serif;color:#cccccc;}
-  .vp-u{display:block;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;color:#8b8b8b;}
-  .vp-t{flex:none;color:#6e6e6e;}
-
-  .vs-stat{display:flex;align-items:center;height:22px;padding:0 6px;background:#007acc;color:#ffffff;font-size:12px;}
-  .vs-si{display:flex;align-items:center;gap:4px;height:100%;padding:0 7px;white-space:nowrap;}
-  .vs-si:empty{display:none;}
-  .vs-si .vs-ic{color:#ffffff;}
-  .vs-si .vs-ic + span{margin-right:6px;}
-  .vs-sp{flex:1;}
-  /* ปรับตามความกว้างของหน้าต่างโค้ดเอง ไม่ใช่ความกว้างจอ เพราะเมนูด้านซ้ายของหน้ากินที่ไปส่วนหนึ่ง */
-  @container (max-width:760px){
-    .vs-act,.vs-side,.vs-cc{display:none;}
-    #live #vsSideTog{display:none;}
-    .vs-lay{margin-left:auto;}
-  }
-  @container (max-width:540px){
-    .vs-crumb,#vsInfo{display:none;}
-    .vs-buf{font-size:12px;line-height:18px;}
-    .vs-g{width:46px;padding-right:12px;}
-    .vs-lens{padding-left:46px;font-size:11px;}
-    .vo,.vp{padding:0 12px;}
-    .vo-t,.vp-t{display:none;}
-  }
 
   .msg{padding:14px 20px;font-size:14.5px;color:var(--ink-2);margin-bottom:18px;}
   .msg.err{color:var(--red);background:var(--red-t);border-color:rgba(194,54,43,.22);}
@@ -477,11 +330,6 @@
     .hello{grid-template-columns:1fr;}
     body{background-attachment:scroll;}
     .live{margin:0 12px 12px;}
-    .vs-side{width:176px;}
-  }
-  @media(max-width:760px){
-    .vs-main{height:clamp(340px,64vh,520px);}
-    .vs-pan{height:30%;min-height:104px;}
   }
   /* จอโทรศัพท์: ข้อความสรุปได้ทั้งบรรทัด ป้ายจำนวนกับปุ่มดูโค้ดลงไปอยู่บรรทัดถัดไป
      ไม่อย่างนั้นข้อความถูกบีบจนขึ้นบรรทัดละคำ */
@@ -490,10 +338,15 @@
     .ptxt{flex:1 1 calc(100% - 30px);}
     .pnum{margin-left:21px;}
     .lvtog{margin-left:auto;}
+    .live{font-size:12px;line-height:19px;}
+    .vs-lens,.vs-gap{padding-left:12px;padding-right:12px;}
+    /* จอแคบ: ให้โค้ดขึ้นได้สองบรรทัด ไม่อย่างนั้นลิงก์ที่ไฮไลต์ตกขอบขวาไปทั้งอัน */
+    .vs-ln{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+      margin:0 12px;padding:0;white-space:pre-wrap;word-break:break-all;}
   }
   @media(prefers-reduced-motion:reduce){
     html{scroll-behavior:auto;}
-    .vs-hit,.live .lvdot{animation:none;}
+    .vs-hit{animation:none;}
   }
 </style>
 </head>
@@ -614,51 +467,7 @@
         <span class="pnum" id="pNum" style="display:none"></span>
         <button class="sm lvtog" id="lvTog" type="button">ดูโค้ดที่ระบบอ่าน</button>
       </div>
-      <div class="live" id="live">
-        <div class="vs-title">
-          <span class="lvdot"></span>
-          <span class="lvttl"><span class="lv-now">โค้ดที่ระบบกำลังอ่าน</span><span class="lv-was">โค้ดที่ระบบอ่าน</span></span>
-          <div class="vs-cc"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.2 10.2l4 4" stroke="currentColor" stroke-width="1.4"/></svg><span class="vs-site" id="vsSite"></span></div>
-          <div class="vs-lay">
-            <button class="vs-ib" id="vsSideTog" type="button" title="แสดงหรือซ่อนรายชื่อไฟล์" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor"/><rect class="vs-fill" x="2" y="3" width="4" height="10" fill="currentColor"/></svg></button>
-            <button class="vs-ib" id="vsPanTog" type="button" title="แสดงหรือซ่อนแผงด้านล่าง" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor"/><rect class="vs-fill" x="2" y="9" width="12" height="4" fill="currentColor"/></svg></button>
-          </div>
-        </div>
-        <div class="vs-main">
-          <div class="vs-act">
-            <button class="vs-ab on" id="vsActX" type="button" title="รายชื่อไฟล์ที่อ่าน"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 2.5H6.5a1.5 1.5 0 0 0-1.5 1.5v16a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5V7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M14.5 2.5V7H19" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
-          </div>
-          <div class="vs-side">
-            <div class="vs-sh">ไฟล์ที่อ่าน</div>
-            <div class="vs-root"><i>⌄</i><span class="vs-rn" id="vsRoot"></span></div>
-            <div class="vs-tree" id="vsTree"></div>
-          </div>
-          <div class="vs-edg">
-            <div class="vs-tabs" id="vsTabs"></div>
-            <div class="vs-crumb"><bdi id="vsCrumb"></bdi></div>
-            <div class="vs-edw">
-              <div class="vs-ed" id="vsEd" role="log" aria-live="off" aria-label="โค้ดที่ระบบอ่าน"><div class="vs-mark"><b>{ }</b><span>บรรทัดที่พบรูปจะขึ้นที่นี่</span></div></div>
-              <button class="vs-jump" id="lvJump" type="button" hidden>ไปบรรทัดล่าสุด</button>
-            </div>
-            <div class="vs-pan">
-              <div class="vs-ptabs" id="vsPTabs">
-                <button type="button" data-p="prob">ปัญหา<span class="vs-pn" id="vsPN" hidden>0</span></button>
-                <button type="button" data-p="out" class="on">เอาต์พุต</button>
-              </div>
-              <div class="vs-pb" id="vsOut"></div>
-              <div class="vs-pb" id="vsProb" hidden></div>
-            </div>
-          </div>
-        </div>
-        <div class="vs-stat">
-          <span class="vs-si" title="ลิงก์และไฟล์ที่ใช้ไม่ได้"><svg class="vs-ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" stroke="currentColor" stroke-width="1.3"/></svg><span id="vsErr">0</span><svg class="vs-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l6.3 11.3H1.7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 6.4v3.6M8 11.3v1.1" stroke="currentColor" stroke-width="1.3"/></svg><span id="vsWarn">0</span></span>
-          <span class="vs-si" id="vsFound"></span>
-          <span class="vs-sp"></span>
-          <span class="vs-si" id="vsPos"></span>
-          <span class="vs-si" id="vsInfo"></span>
-          <span class="vs-si" id="vsLang"></span>
-        </div>
-      </div>
+      <div class="live" id="live" role="log" aria-live="off" aria-label="โค้ดที่ระบบอ่าน" tabindex="0" hidden></div>
     </div>
 
     <div id="msg"></div>
@@ -931,129 +740,32 @@
   };
 
   // ---------------- หน้าต่างโค้ดสด ----------------
-  // หน้าตาแบบโปรแกรมแก้โค้ด: รายชื่อไฟล์ แท็บ ตัวโค้ด แผงเอาต์พุตกับแผงปัญหา และแถบสถานะ
-  // เซิร์ฟเวอร์ประกอบทุกแถวและทุกข้อความมาเสร็จแล้ว (render.TraceView) หน้าเว็บแค่วางลงช่องที่บอก
-  // รวบวางทีละเฟรมจอ เพราะช่วงตรวจลิงก์อาจมาหลายสิบแถวในเสี้ยววินาที
-  // ช่องที่ผู้ใช้เลื่อนขึ้นไปอ่านค้างไว้ จะไม่ถูกดึงลงล่างและไม่ถูกตัดแถวเก่าทิ้ง
-  const VS={q:new Map(),raf:0,max:2000,on:"",last:"",pin:false,buf:{},crumb:{},lang:{},info:{},pos:{}};
-  function vsEnd(el){ return el.scrollHeight-el.scrollTop-el.clientHeight<48; }
-  function vsQueue(el,h){
-    if(!el||!h) return;
-    const list=VS.q.get(el);
-    if(list) list.push(h); else VS.q.set(el,[h]);
-    if(!VS.raf) VS.raf=requestAnimationFrame(vsFlush);
+  // เซิร์ฟเวอร์ประกอบแต่ละแถวมาเสร็จแล้ว (render.TraceView) หน้าเว็บแค่วางต่อท้าย
+  // รวบวางทีละเฟรมจอ เพราะไฟล์เดียวอาจมาเป็นร้อยแถวในเสี้ยววินาที
+  // เลื่อนตามแถวล่าสุดให้เอง ยกเว้นผู้ใช้เลื่อนขึ้นไปอ่านอยู่ เลื่อนกลับลงสุดเมื่อไรก็ตามต่อ
+  const LV={buf:[],raf:0};
+  function lvPush(h){
+    if(!h) return;
+    LV.buf.push(h);
+    if(!LV.raf) LV.raf=requestAnimationFrame(lvFlush);
   }
-  function vsFlush(){
-    VS.raf=0;
-    VS.q.forEach((list,el)=>{
-      const stay=vsEnd(el);
-      el.insertAdjacentHTML("beforeend",list.join(""));
-      if(!stay) return;
-      for(let n=el.childElementCount-VS.max;n>0;n--) el.firstElementChild.remove();
-      el.scrollTop=el.scrollHeight;
-    });
-    VS.q.clear();
-    vsJumpShow();
-  }
-  function vsShow(f){
-    VS.on=f;
-    document.querySelectorAll("#vsTabs [data-f],#vsTree [data-f]").forEach(e=>e.classList.toggle("on",e.dataset.f===f));
-    for(const k in VS.buf) VS.buf[k].classList.toggle("on",k===f);
-    $("#vsCrumb").innerHTML=VS.crumb[f]||"";
-    $("#vsLang").textContent=VS.lang[f]||"";
-    $("#vsInfo").textContent=VS.info[f]||"";
-    $("#vsPos").textContent=VS.pos[f]||"";
-    const t=document.querySelector('#vsTabs [data-f="'+f+'"]'), bar=$("#vsTabs");
-    if(t && (t.offsetLeft<bar.scrollLeft || t.offsetLeft+t.offsetWidth>bar.scrollLeft+bar.clientWidth))
-      bar.scrollLeft=t.offsetLeft-24;
-    vsJumpShow();
-  }
-  function vsOpen(o){
-    if(VS.buf[o.f]) return;
-    $("#vsTabs").insertAdjacentHTML("beforeend",o.tab);
-    $("#vsTree").insertAdjacentHTML("beforeend",o.tree);
-    const b=document.createElement("div");
-    b.className="vs-buf"; b.dataset.f=o.f;
-    $("#vsEd").appendChild(b);
-    VS.buf[o.f]=b; VS.crumb[o.f]=o.crumb; VS.lang[o.f]=o.lang; VS.info[o.f]=o.info;
-    if(o.site){ $("#vsSite").textContent=o.site; $("#vsRoot").textContent=o.site; }
-    if(!VS.on) vsShow(o.f);
-  }
-  function vsTake(d){
-    if(d.open) vsOpen(d.open);
-    if(d.out) vsQueue($("#vsOut"),d.out);
-    if(d.prob){
-      vsQueue($("#vsProb"),d.prob);
-      $("#vsErr").textContent=d.err; $("#vsWarn").textContent=d.warn;
-      $("#vsPN").textContent=d.pn; $("#vsPN").hidden=false;
-    }
-    if(d.badge){
-      const e=$("#pNum"); e.style.display=""; e.textContent=d.badge;
-      $("#vsFound").textContent=d.badge;
-    }
-    const b=VS.buf[d.f];
-    if(!d.code||!b) return;
-    vsQueue(b,d.code);
-    if(d.pos) VS.pos[d.f]=d.pos;
-    const c=document.querySelector('#vsTree [data-f="'+d.f+'"] .vs-fc');
-    if(c) c.textContent=d.cnt;
-    if(VS.last!==d.f){
-      VS.last=d.f;
-      document.querySelectorAll("#vsTabs [data-f]").forEach(e=>e.classList.toggle("reading",e.dataset.f===d.f));
-    }
-    if(!VS.pin && VS.on!==d.f) vsShow(d.f);
-    else if(VS.on===d.f) $("#vsPos").textContent=VS.pos[d.f]||"";
-  }
-  function vsJumpShow(){
-    const b=VS.buf[VS.on];
-    $("#lvJump").hidden=!(VS.pin || (b && !vsEnd(b)));
-  }
-  function vsJump(){
-    VS.pin=false;
-    if(VS.last) vsShow(VS.last);
-    const b=VS.buf[VS.on];
-    if(b) b.scrollTop=b.scrollHeight;
-    vsJumpShow();
+  function lvFlush(){
+    LV.raf=0;
+    const b=$("#live"), stay=b.hidden||b.scrollHeight-b.scrollTop-b.clientHeight<48;
+    b.hidden=$("#lvTog").hidden=false;
+    b.insertAdjacentHTML("beforeend",LV.buf.join("")); LV.buf.length=0;
+    if(stay) b.scrollTop=b.scrollHeight;
   }
   function lvReset(){
-    if(VS.raf){ cancelAnimationFrame(VS.raf); VS.raf=0; }
-    VS.q.clear(); VS.on=VS.last=""; VS.pin=false;
-    VS.buf={}; VS.crumb={}; VS.lang={}; VS.info={}; VS.pos={};
-    $("#vsEd").querySelectorAll(".vs-buf").forEach(b=>b.remove());
-    $("#vsTabs").innerHTML=""; $("#vsTree").innerHTML=""; $("#vsCrumb").innerHTML="";
-    $("#vsOut").innerHTML=""; $("#vsProb").innerHTML="";
-    $("#vsErr").textContent="0"; $("#vsWarn").textContent="0"; $("#vsPN").hidden=true;
-    $("#vsFound").textContent=""; $("#vsPos").textContent=""; $("#vsInfo").textContent="";
-    $("#vsLang").textContent=""; $("#vsSite").textContent=""; $("#vsRoot").textContent="";
-    $("#lvJump").hidden=true;
+    if(LV.raf){ cancelAnimationFrame(LV.raf); LV.raf=0; }
+    LV.buf.length=0;
+    $("#live").innerHTML="";
+    $("#live").hidden=$("#lvTog").hidden=true;      // ยังไม่มีโค้ดให้ดู ไม่ต้องมีทั้งกรอบและปุ่ม
   }
-  // กดแท็บหรือชื่อไฟล์: เปิดไฟล์นั้นค้างไว้ ไม่ถูกสลับไปไฟล์ที่กำลังอ่าน จนกว่าจะกดไปบรรทัดล่าสุด
-  $("#vsTabs").onclick=$("#vsTree").onclick=e=>{
-    const t=e.target.closest("[data-f]");
-    if(!t) return;
-    VS.pin=t.dataset.f!==VS.last;
-    vsShow(t.dataset.f);
-  };
-  $("#vsEd").addEventListener("scroll",vsJumpShow,true);
-  $("#lvJump").onclick=vsJump;
-  $("#vsPTabs").onclick=e=>{
-    const t=e.target.closest("[data-p]");
-    if(!t) return;
-    document.querySelectorAll("#vsPTabs [data-p]").forEach(x=>x.classList.toggle("on",x===t));
-    $("#vsOut").hidden=t.dataset.p!=="out";
-    $("#vsProb").hidden=t.dataset.p!=="prob";
-  };
-  function vsLayout(cls,btn){
-    const off=$("#live").classList.toggle(cls);
-    btn.setAttribute("aria-pressed",off?"false":"true");
-    if(cls==="noside") $("#vsActX").classList.toggle("on",!off);
-  }
-  $("#vsSideTog").onclick=$("#vsActX").onclick=()=>vsLayout("noside",$("#vsSideTog"));
-  $("#vsPanTog").onclick=()=>vsLayout("nopan",$("#vsPanTog"));
   $("#lvTog").onclick=()=>{
     const open=$("#prog").classList.toggle("open");
     $("#lvTog").textContent=open?"ซ่อนโค้ด":"ดูโค้ดที่ระบบอ่าน";
-    if(open) vsJump();
+    if(open) $("#live").scrollTop=$("#live").scrollHeight;
   };
 
   // ---------------- scan ----------------
@@ -1108,11 +820,14 @@
         const e=$("#pNum");
         e.style.display=""; e.textContent="พบแล้ว "+d.text.replace(/\D+/g,"")+" รูป";
       }
-      if(d.out) vsQueue($("#vsOut"),d.out);
     });
 
-    // สิ่งที่ตัวค้นหากำลังทำ ณ ขณะนั้น: ไฟล์ที่ดึง บรรทัดโค้ดที่เจอรูป การถอดรหัสลิงก์ การตรวจไฟล์
-    ES.addEventListener("trace",ev=>vsTake(JSON.parse(ev.data)));
+    // บรรทัดโค้ดที่เพิ่งเจอรูป พร้อมขั้นตอนถอดรหัสและที่อยู่จริง
+    ES.addEventListener("trace",ev=>{
+      const d=JSON.parse(ev.data);
+      lvPush(d.code);
+      if(d.badge){ const e=$("#pNum"); e.style.display=""; e.textContent=d.badge; }
+    });
 
     ES.addEventListener("result",ev=>{
       const r=JSON.parse(ev.data);
