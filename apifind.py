@@ -14,7 +14,7 @@ apifind.py — ค้นหา "เส้น API" (ที่อยู่ที�
 """
 
 import re
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 # ข้อความยาวผิดปกติทำให้ตัวค้นรูปแบบช้าจนค้างได้ อ่านลึกเท่าที่จำเป็น
 MAX_TEXT = 3_000_000
@@ -170,7 +170,32 @@ _FEED = re.compile(
     r"""(?i)\bhref\s*=\s*(['\"])([^'\"]*?(?:/feed/?|/rss|\.rss|/atom|/wp-json[^'"]*"""
     r"""|/oembed[^'"]*|admin-ajax\.php[^'"]*|\?rest_route=[^'"]*|sitemap[^'"]*\.xml)[^'"]*)\1""")
 
+# ข้อความที่เป็นที่อยู่ (absolute หรือเริ่มด้วย /) ใช้ดูว่าเป็นประตูหลังบ้านไหม แม้ไม่ได้อยู่ในการเรียกใช้
+_PATHISH = re.compile(r"""(['"])((?:https?://[^'"\s<>]{5,250})|(?:/[A-Za-z0-9][^'"\s<>]{0,200}))\1""")
+
 _SCAN_CAP = 6000          # จับต่อหนึ่งรูปแบบในข้อความเดียวไม่เกินเท่านี้ กันหน้าที่สร้างมากวน
+
+
+# ประตูทางเข้าหลังบ้าน: หน้า/แผงฝั่งผู้ดูแลและหน้าเข้าสู่ระบบ จับเฉพาะที่ "ถูกอ้างถึง"
+# ในโค้ดหรือ robots.txt เท่านั้น ไม่มีการเดาหรือยิงลองที่อยู่ไปที่เว็บปลายทาง
+_DOOR_RULES = (
+    (re.compile(r"(?i)(?:^|[/.=])(?:wp-admin|wp-login|administrator|adminer|phpmyadmin"
+                r"|myadmin|cpanel|whm|plesk|directadmin|webmail|roundcube"
+                r"|admin(?:[-_](?:login|panel|area|portal|console|cp))?)(?:[/?.&]|$)"), "แผงผู้ดูแล"),
+    (re.compile(r"(?i)(?:^|[/.=])(?:backoffice|back-office|backend|dashboard|console|cms"
+                r"|manage|management|controlpanel|control[-_]panel|panel)(?:[/?.&]|$)"), "แผงจัดการ"),
+    (re.compile(r"(?i)(?:^|[/.=])(?:login|log-in|logon|signin|sign-in|sign_in|auth|sso|saml)(?:[/?.&]|$)"
+                r"|(?:users?/sign_in|user/login|account/login|oauth2?/authorize)"), "หน้าเข้าสู่ระบบ"),
+    (re.compile(r"(?i)wp-json/wp/v2/users(?:[/?]|$)|/api/users(?:[/?]|$)"), "ช่องรายชื่อผู้ใช้"),
+)
+
+
+def door_label(url):
+    """ถ้าที่อยู่นี้เป็นประตูหลังบ้าน/หน้าเข้าระบบ คืนป้ายชนิด ไม่ใช่ก็คืน None"""
+    for pat, lab in _DOOR_RULES:
+        if pat.search(url or ""):
+            return lab
+    return None
 
 
 def _clip(u):
@@ -239,6 +264,13 @@ def endpoints(text, source=""):
                 add(url, a, b, hint=True)
             else:
                 add(raw, a, b, hint=(pat is _REL_PATH))
+    # ประตูหลังบ้านที่เป็นข้อความที่อยู่ลอย ๆ (ไม่ได้อยู่ในการเรียกใช้) เช่น "/wp-login.php"
+    for i, m in enumerate(_PATHISH.finditer(text)):
+        if i >= _SCAN_CAP or len(out) >= MAX_ENDPOINTS * 2:
+            break
+        raw = m.group(2)
+        if not raw.startswith("//") and door_label(raw):
+            add(raw, *m.span(2), hint=True)
     return out
 
 
@@ -357,8 +389,41 @@ def scan_text(text, source="", lang=None):
         idx = line.find(value)
         span = (idx, idx + len(value)) if idx >= 0 else (0, 0)
         yield {"kind": "endpoint", "value": value, "external": e["external"],
-               "source": source, "lang": lang,
+               "door": door_label(value), "source": source, "lang": lang,
                "line": line, "span": span, "ca": ca, "cb": cb}
+
+
+_ROBOTS = re.compile(r"(?im)^\s*(?:dis)?allow\s*:\s*(\S+)")
+
+
+def scan_robots(text, base, source):
+    """อ่าน robots.txt (ไฟล์มาตรฐานที่เว็บเผยแพร่เอง) คืนเฉพาะเส้นทางที่เป็นประตูหลังบ้าน
+    ไม่ได้ยิงลองเปิดที่อยู่เหล่านี้ แค่รายงานสิ่งที่เว็บระบุไว้ในไฟล์ของตัวเอง"""
+    text = text or ""
+    if len(text) > 200000:
+        text = text[:200000]
+    seen = set()
+    for i, m in enumerate(_ROBOTS.finditer(text)):
+        if i >= PER_PATTERN:
+            break
+        raw = m.group(1).strip()
+        path = raw.replace("*", "")
+        if not path or path == "/" or path in seen:
+            continue
+        seen.add(path)
+        try:
+            url = urljoin(base, path)
+        except ValueError:
+            continue
+        lab = door_label(url) or door_label(path)
+        if not lab:                      # เอาเฉพาะประตูหลังบ้าน จะได้ไม่กลายเป็นตัวไล่เส้นทางซ่อน
+            continue
+        a, b = m.span(1)
+        line, _sp, ca, cb = _window(text, a, b, raw)
+        idx = line.find(raw)
+        span = (idx, idx + len(raw)) if idx >= 0 else (0, 0)
+        yield {"kind": "endpoint", "value": url, "external": False, "door": lab,
+               "source": source, "lang": "txt", "line": line, "span": span, "ca": ca, "cb": cb}
 
 
 # ======================================================================
@@ -377,6 +442,7 @@ def collect(found):
     - เส้น API: ตัดซ้ำตามที่อยู่ (ไม่รวม query) เรียงในเว็บก่อนภายนอก
     """
     secrets, sec_key = [], set()
+    doors, door_key = [], set()
     ends, end_key = [], set()
     for f in found:
         if f["kind"] == "secret":
@@ -385,19 +451,26 @@ def collect(found):
                 continue
             sec_key.add(k)
             secrets.append(f)
+        elif f.get("door"):
+            k = _clip(f["value"])
+            if k in door_key or len(doors) >= MAX_ENDPOINTS:
+                continue
+            door_key.add(k)
+            doors.append(f)
         else:
             k = _clip(f["value"])
-            if k in end_key or len(ends) >= MAX_ENDPOINTS:
+            if k in door_key or k in end_key or len(ends) >= MAX_ENDPOINTS:
                 continue
             end_key.add(k)
             ends.append(f)
 
     secrets.sort(key=lambda f: _SEV_RANK.get(f["severity"], 3))
+    doors.sort(key=lambda f: (str(f.get("door")), _clip(f["value"]).lower()))
     ends.sort(key=lambda f: (f["external"], _clip(f["value"]).lower()))
 
     risky = sum(1 for f in secrets if f["severity"] in ("high", "med"))
     public = sum(1 for f in secrets if f["severity"] == "info")
-    return {"secrets": secrets, "endpoints": ends,
-            "stats": {"endpoints": len(ends), "secrets": len(secrets),
+    return {"secrets": secrets, "doors": doors, "endpoints": ends,
+            "stats": {"endpoints": len(ends), "secrets": len(secrets), "doors": len(doors),
                       "risky": risky, "public": public,
                       "external": sum(1 for f in ends if f["external"])}}

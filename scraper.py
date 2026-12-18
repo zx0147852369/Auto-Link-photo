@@ -1232,6 +1232,22 @@ def _run_api(url, put, stop, trace, level=3, follow_pages=False):
                         links.setdefault(nxt, " ".join(a.get("rel") or []).lower())
                 todo.extend(rank_pages(links.items(), final_url))
 
+        # robots.txt — ไฟล์มาตรฐานที่เว็บเผยแพร่ไว้ให้อ่าน มักระบุเส้นทางหลังบ้านไว้
+        progress("asset", "อ่าน robots.txt")
+        try:
+            rurl = urljoin(final_url, "/robots.txt")
+            rtext, rfinal, rct = fetch_text(sc.sess, rurl, raise_on_error=False)
+            head = (rtext or "").lstrip()[:200].lower()
+            if rtext and "<html" not in head and "<!doctype" not in head:
+                nfiles[0] += 1
+                for f in apifind.scan_robots(rtext, final_url, rfinal or rurl):
+                    found.append(f)
+                    if trace and sent[0] < API_TRACE_MAX:
+                        put("trace", {"k": "api", "f": f})
+                        sent[0] += 1
+        except (ScrapeError, OSError, ValueError):
+            pass
+
     progress("verify", "สรุปผลการตรวจ")
     data = apifind.collect(found)
     data["stats"]["pages"] = pages
@@ -1241,6 +1257,7 @@ def _run_api(url, put, stop, trace, level=3, follow_pages=False):
         "page_url": final_url,
         "page_title": title,
         "secrets": data["secrets"],
+        "doors": data["doors"],
         "endpoints": data["endpoints"],
         "stats": data["stats"],
         "elapsed": round(time.monotonic() - sc.t0, 2),

@@ -692,6 +692,9 @@ class TraceView:
             lab, cls = _SEV.get(f.get("severity"), ("", "info"))
             chips = [(esc(f.get("name")), "k2"), (lab, "sev-" + cls)]
             arrow = esc(_bare(f.get("source"), 400))
+        elif f.get("door"):
+            chips = [(esc(f.get("door")), "k2"), ("ประตูหลังบ้าน", "sev-door")]
+            arrow = esc(_bare(f.get("value"), 400))
         else:
             chips = [("เส้น API", "k2"),
                      ("ภายนอก" if f.get("external") else "ในเว็บนี้", "sev-info")]
@@ -756,14 +759,30 @@ _SEV = {"high": ("ไม่ควรเปิดเผย", "high"),
 def api_summary(res):
     """ข้อความสรุปของโหมดค้นเส้น API"""
     st = (res or {}).get("stats") or {}
-    parts = ["ตรวจเสร็จ",
-             "เส้น API %s" % count_text(st.get("endpoints")),
-             "คีย์ %s" % count_text(st.get("secrets"))]
+    parts = ["ตรวจเสร็จ", "เส้น API %s" % count_text(st.get("endpoints"))]
+    if st.get("doors"):
+        parts.append("ประตูหลังบ้าน %s" % count_text(st.get("doors")))
+    parts.append("คีย์ %s" % count_text(st.get("secrets")))
     try:
         parts.append("%.1f วินาที" % float(res.get("elapsed")))
     except (TypeError, ValueError, AttributeError):
         pass
     return " · ".join(parts)
+
+
+def _api_row_door(f):
+    where = _bare(f.get("source"), 90)
+    return (
+        '<div class="apirow door">'
+        '<span class="apisev sev-door">%s</span>'
+        '<div class="apimain">'
+        '<code class="apival ep" title="%s">%s</code>'
+        '<div class="apiwhere">พบอ้างถึงใน %s</div>'
+        '</div>'
+        '<button class="sm apicopy" data-copy="%s">คัดลอกที่อยู่</button>'
+        '</div>'
+        % (esc(f.get("door")), esc(f.get("value")), esc(_bare(f.get("value"), 160)),
+           esc(where), esc(f.get("value"))))
 
 
 def _api_row_secret(f):
@@ -802,13 +821,14 @@ def api_panel(res):
     """ประกอบพาเนลผลลัพธ์ทั้งหมดของโหมดค้นเส้น API ที่เซิร์ฟเวอร์ หน้าเว็บแค่วางลงไป"""
     res = res or {}
     secrets = res.get("secrets") or []
+    doors = res.get("doors") or []
     ends = res.get("endpoints") or []
     st = res.get("stats") or {}
     risky = int(st.get("risky") or 0)
 
-    if not secrets and not ends:
+    if not secrets and not ends and not doors:
         return ('<div class="apir"><div class="apiempty glass">'
-                '<p>ไม่พบเส้น API หรือคีย์ในหน้านี้</p>'
+                '<p>ไม่พบเส้น API คีย์ หรือประตูหลังบ้านในหน้านี้</p>'
                 '<p>หน้านี้อาจไม่มีโค้ดที่เรียกใช้ API ตรง ๆ หรือโหลดข้อมูลหลังเปิดหน้า</p>'
                 '</div></div>')
 
@@ -821,15 +841,23 @@ def api_panel(res):
             % count_text(risky))
 
     cells = [("เส้น API", st.get("endpoints"), False),
+             ("ประตูหลังบ้าน", st.get("doors"), bool(doors)),
              ("คีย์ที่ควรเป็นความลับ", st.get("risky"), bool(risky)),
              ("คีย์สาธารณะ", st.get("public"), False),
-             ("หน้าที่ตรวจ", st.get("pages"), False),
-             ("ไฟล์ที่อ่าน", st.get("files"), False)]
+             ("หน้าที่ตรวจ", st.get("pages"), False)]
     parts.append('<div class="apistat">')
     for lab, val, key in cells:
         parts.append('<div class="glass stat%s"><b>%s</b><span>%s</span></div>'
                      % (" key" if key else "", esc(count_text(val)), esc(lab)))
     parts.append('</div>')
+
+    if doors:
+        parts.append('<div class="apigrp"><div class="apihd">ประตูทางเข้าหลังบ้าน / หน้าเข้าระบบ '
+                     '<span>%s</span></div>'
+                     '<div class="apihint">ที่อยู่เหล่านี้ถูกอ้างถึงในโค้ดหรือ robots.txt ของเว็บเอง '
+                     'ควรตรวจว่าจำกัดสิทธิ์เข้าถึงไว้แล้ว</div>' % count_text(len(doors)))
+        parts.extend(_api_row_door(f) for f in doors)
+        parts.append('</div>')
 
     if secrets:
         parts.append('<div class="apigrp"><div class="apihd">คีย์และความลับที่พบ '
