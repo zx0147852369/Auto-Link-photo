@@ -700,7 +700,8 @@ class TraceView:
             chips = [(esc(f.get("door")), "k2"), ("ประตูหลังบ้าน", "sev-door")]
             arrow = esc(_bare(f.get("value"), 400))
         else:
-            chips = [("เส้น API", "k2"),
+            mth = f.get("method") or ""
+            chips = [(esc(mth) if mth else "เส้น API", "k2"),
                      ("ภายนอก" if f.get("external") else "ในเว็บนี้", "sev-info")]
             arrow = esc(_bare(f.get("value"), 400))
         lens = "".join('<span class="%s">%s</span><i>|</i>' % (c, t) for t, c in chips if t)
@@ -837,13 +838,17 @@ def _api_row_endpoint(f):
     tag = "ภายนอก" if f.get("external") else "ในเว็บนี้"
     cls = "med" if f.get("external") else "info"
     val = f.get("value") or ""
+    meths = "".join('<span class="apimeth">%s</span>' % esc(m) for m in (f.get("methods") or []))
+    count = f.get("count") or 1
+    badge = (' <span class="apicount">×%s</span>' % count_text(count)) if count > 1 else ""
     return (
         '<div class="apirow end">'
         '<span class="apisev sev-%s">%s</span>'
-        '<code class="apival ep" title="%s">%s</code>'
+        '%s'
+        '<code class="apival ep" title="%s">%s</code>%s'
         '<button class="sm apicopy" data-copy="%s">คัดลอกที่อยู่</button>'
         '</div>'
-        % (cls, tag, esc(val), esc(_bare(val, 160)), esc(val)))
+        % (cls, tag, meths, esc(val), esc(_bare(val, 160)), badge, esc(val)))
 
 
 def api_panel(res):

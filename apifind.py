@@ -256,7 +256,7 @@ _CALL = re.compile(
     re.I)
 # XMLHttpRequest: .open("GET", url)
 _XHR_OPEN = re.compile(
-    r"\.open\s*\(\s*(['\"])(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\1\s*,\s*"
+    r"\.open\s*\(\s*(['\"])(?P<mth>GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\1\s*,\s*"
     r"(?P<q>['\"])(?P<u>[^'\"]{1,300})(?P=q)", re.I)
 # ที่อยู่ที่ตั้งไว้ในตัวแปรของการตั้งค่า
 _CONFIG = re.compile(
@@ -285,7 +285,7 @@ _DOOR_RULES = (
                 r"|manage|management|controlpanel|control[-_]panel|panel)(?:[/?.&]|$)"), "แผงจัดการ"),
     (re.compile(r"(?i)(?:^|[/.=])(?:login|log-in|logon|signin|sign-in|sign_in|auth|sso|saml)(?:[/?.&]|$)"
                 r"|(?:users?/sign_in|user/login|account/login|oauth2?/authorize)"), "หน้าเข้าสู่ระบบ"),
-    (re.compile(r"(?i)wp-json/wp/v2/users(?:[/?]|$)|/api/users(?:[/?]|$)"), "ช่องรายชื่อผู้ใช้"),
+    (re.compile(r"(?i)wp-json/wp/v2/users/?(?:[?#]|$)|/api/users/?(?:[?#]|$)"), "ช่องรายชื่อผู้ใช้"),
 )
 
 
@@ -325,51 +325,130 @@ def _looks_endpoint(v):
     return "/" in v and "://" not in v and bool(re.search(r"[A-Za-z]", v))
 
 
-def endpoints(text, source=""):
-    """คืนรายชื่อเส้น API ที่พบในข้อความ รวมจุดที่โค้ดเรียกใช้จริง ฟอร์ม และลิงก์ฟีด"""
-    host = urlparse(source).netloc
-    seen, out = set(), []
+def _method_of(call):
+    """เดา method ของการเรียกใช้จากชื่อฟังก์ชัน ($.post → POST, axios.get → GET ฯลฯ)"""
+    s = call.split("(", 1)[0].lower()
+    if ".post" in s or "sendbeacon" in s:
+        return "POST"
+    if ".put" in s:
+        return "PUT"
+    if ".patch" in s:
+        return "PATCH"
+    if ".delete" in s:
+        return "DELETE"
+    if ".get" in s or "getjson" in s:
+        return "GET"
+    return ""
 
-    def add(val, a, b, hint=False):
+
+_UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+
+
+def _id_seg(s):
+    """ส่วนของที่อยู่ที่เป็นรหัส (เลข, uuid, hash, วันที่) คืนตัวแทน {id}/{date} ไม่ใช่ก็คืน None"""
+    if not s:
+        return None
+    if s.isdigit():
+        return "{id}"
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return "{date}"
+    if re.fullmatch(_UUID, s):
+        return "{id}"
+    if re.fullmatch(r"[0-9a-fA-F]{12,}", s):
+        return "{id}"
+    if len(s) >= 24 and re.search(r"\d", s) and re.search(r"[A-Za-z]", s) and re.fullmatch(r"[A-Za-z0-9_.-]+", s):
+        return "{id}"
+    return None
+
+
+def _templatize(url):
+    """รวมที่อยู่ที่ต่างกันแค่รหัสให้เป็นแม่แบบเดียว: /users/123 → /users/{id} ; ตัดค่าใน query เหลือชื่อ"""
+    base, _, q = url.partition("?")
+    base = base.split("#")[0]
+    m = re.match(r"(?i)((?:https?|wss?)://[^/]+)(/.*)?$", base)
+    headp, path = (m.group(1), m.group(2) or "") if m else ("", base)
+    segs = [(_id_seg(s) or s) for s in path.split("/")]
+    out = headp + "/".join(segs)
+    if q:
+        names = sorted({kv.split("=", 1)[0] for kv in q.split("&") if kv.split("=", 1)[0]})
+        if names:
+            out += "?" + "&".join(names)
+    return out
+
+
+_GQL = re.compile(r"\b(query|mutation|subscription)\s+([A-Za-z_][A-Za-z0-9_]{1,60})\s*[({]")
+_GQL_TAG = {"query": "GQL·query", "mutation": "GQL·mutation", "subscription": "GQL·sub"}
+
+
+def endpoints(text, source=""):
+    """คืนรายชื่อเส้น API ที่พบ พร้อม method ที่เดาได้ รวมจุดเรียกใช้จริง ฟอร์ม ฟีด และ GraphQL"""
+    host = urlparse(source).netloc
+    by_key, out = {}, []
+    cap = MAX_ENDPOINTS * 3
+
+    def add(val, a, b, hint=False, method=""):
         val = val.strip()
         if val.startswith("//"):
             val = "https:" + val
         if not val or (not hint and not _looks_endpoint(val)) or _is_asset(val):
             return
         key = _clip(val)
-        if key in seen or len(out) >= MAX_ENDPOINTS * 2:
+        if key in by_key:                     # เจอซ้ำ: เติม method ให้ถ้ารอบนี้รู้แต่รอบก่อนไม่รู้
+            if method and not by_key[key]["method"]:
+                by_key[key]["method"] = method
             return
-        seen.add(key)
+        if len(out) >= cap:
+            return
         ext = bool(host) and bool(re.match(r"(?i)(?:https?|wss?)://", val)) and urlparse(val).netloc not in ("", host)
-        out.append({"value": val, "external": ext, "at": a, "end": b})
+        entry = {"value": val, "external": ext, "at": a, "end": b, "method": method}
+        by_key[key] = entry
+        out.append(entry)
 
-    passes = [(_ABS_URL, "u2", True), (_REL_PATH, "u1", False),
-              (_CALL, "u", False), (_XHR_OPEN, "u", False),
-              (_CONFIG, "u", False), (_FORM, "u", False), (_FEED, "u2", False)]
-    for pat, grp, is_abs in passes:
+    for pat, grp in ((_ABS_URL, "u2"), (_REL_PATH, "u1")):
         for i, m in enumerate(pat.finditer(text)):
-            if i >= _SCAN_CAP or len(out) >= MAX_ENDPOINTS * 2:
+            if i >= _SCAN_CAP or len(out) >= cap:
                 break
-            if grp == "u2":
-                raw, (a, b) = m.group(2), m.span(2)
-            elif grp == "u1":
-                raw, (a, b) = m.group(1), m.span(1)
-            else:
-                raw, (a, b) = m.group("u"), m.span("u")
-            if is_abs:
+            raw, (a, b) = (m.group(2), m.span(2)) if grp == "u2" else (m.group(1), m.span(1))
+            if pat is _ABS_URL:
                 url = ("https:" + raw) if raw.startswith("//") else raw
-                if not _API_HINT.search(url):
-                    continue
-                add(url, a, b, hint=True)
+                if _API_HINT.search(url):
+                    add(url, a, b, hint=True)
             else:
-                add(raw, a, b, hint=(pat is _REL_PATH))
-    # ประตูหลังบ้านที่เป็นข้อความที่อยู่ลอย ๆ (ไม่ได้อยู่ในการเรียกใช้) เช่น "/wp-login.php"
+                add(raw, a, b, hint=True)
+    for i, m in enumerate(_CALL.finditer(text)):          # จุดเรียกใช้จริง + method
+        if i >= _SCAN_CAP or len(out) >= cap:
+            break
+        add(m.group("u"), *m.span("u"), method=_method_of(m.group(0)))
+    for i, m in enumerate(_XHR_OPEN.finditer(text)):
+        if i >= _SCAN_CAP or len(out) >= cap:
+            break
+        add(m.group("u"), *m.span("u"), method=m.group("mth").upper())
+    for pat in (_CONFIG, _FORM):
+        for i, m in enumerate(pat.finditer(text)):
+            if i >= _SCAN_CAP or len(out) >= cap:
+                break
+            add(m.group("u"), *m.span("u"))
+    for i, m in enumerate(_FEED.finditer(text)):
+        if i >= _SCAN_CAP or len(out) >= cap:
+            break
+        add(m.group(2), *m.span(2))
+    # ประตูหลังบ้านที่เป็นที่อยู่ลอย ๆ (ไม่ได้อยู่ในการเรียกใช้) เช่น "/wp-login.php"
     for i, m in enumerate(_PATHISH.finditer(text)):
-        if i >= _SCAN_CAP or len(out) >= MAX_ENDPOINTS * 2:
+        if i >= _SCAN_CAP or len(out) >= cap:
             break
         raw = m.group(2)
         if not raw.startswith("//") and door_label(raw):
             add(raw, *m.span(2), hint=True)
+    # GraphQL operations ที่ประกาศในโค้ด
+    for i, m in enumerate(_GQL.finditer(text)):
+        if i >= 300 or len(out) >= cap:
+            break
+        val = "graphql:" + m.group(2)
+        if val not in by_key:
+            entry = {"value": val, "external": False, "at": m.start(2), "end": m.end(2),
+                     "method": _GQL_TAG[m.group(1).lower()]}
+            by_key[val] = entry
+            out.append(entry)
     return out
 
 
@@ -491,7 +570,8 @@ def scan_text(text, source="", lang=None):
         idx = line.find(value)
         span = (idx, idx + len(value)) if idx >= 0 else (0, 0)
         yield {"kind": "endpoint", "value": value, "external": e["external"],
-               "door": door_label(value), "source": source, "lang": lang,
+               "door": door_label(value), "method": e.get("method", ""),
+               "source": source, "lang": lang,
                "line": line, "span": span, "ca": ca, "cb": cb}
 
     # ---- ฐานข้อมูล / SQL
@@ -558,7 +638,7 @@ def collect(found):
     secrets, sec_key = [], set()
     dbs, db_key = [], set()
     doors, door_key = [], set()
-    ends, end_key = [], set()
+    end_raw, end_key = [], set()
     for f in found:
         if f["kind"] == "db":
             k = (f["dbtype"], f["display"])
@@ -579,16 +659,33 @@ def collect(found):
             door_key.add(k)
             doors.append(f)
         else:
-            k = _clip(f["value"])
-            if k in door_key or k in end_key or len(ends) >= MAX_ENDPOINTS:
+            v = f["value"]
+            if _clip(v) in door_key or v in end_key or len(end_raw) >= MAX_ENDPOINTS * 3:
                 continue
-            end_key.add(k)
-            ends.append(f)
+            end_key.add(v)
+            end_raw.append(f)
+
+    # รวมเส้น API ที่ต่างกันแค่รหัสให้เป็นแม่แบบเดียว พร้อมนับจำนวนและรวม method
+    groups = {}
+    for f in end_raw:
+        t = _templatize(f["value"])
+        g = groups.get(t)
+        if g is None:
+            if len(groups) >= MAX_ENDPOINTS:
+                continue
+            g = groups[t] = {"n": 0, "sample": f["value"], "methods": set(), "external": bool(f["external"])}
+        g["n"] += 1
+        g["external"] = g["external"] or bool(f["external"])
+        if f.get("method"):
+            g["methods"].add(f["method"])
+    ends = [{"value": g["sample"] if g["n"] == 1 else t, "template": t, "count": g["n"],
+             "methods": sorted(g["methods"]), "external": g["external"]}
+            for t, g in groups.items()]
 
     secrets.sort(key=lambda f: _SEV_RANK.get(f["severity"], 3))
     dbs.sort(key=lambda f: (_SEV_RANK.get(f["severity"], 3), f["dbtype"]))
     doors.sort(key=lambda f: (str(f.get("door")), _clip(f["value"]).lower()))
-    ends.sort(key=lambda f: (f["external"], _clip(f["value"]).lower()))
+    ends.sort(key=lambda f: (f["external"], f["value"].lower()))
 
     risky = sum(1 for f in secrets if f["severity"] in ("high", "med"))
     public = sum(1 for f in secrets if f["severity"] == "info")
